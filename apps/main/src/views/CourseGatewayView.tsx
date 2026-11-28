@@ -3,7 +3,7 @@ import { ArrowLeft, BookOpen, Loader2, RefreshCw } from 'lucide-react';
 import { useCourse } from '@/context/CourseContext';
 
 export const CourseGatewayView: React.FC = () => {
-    const { activeCourses, loading, error, goToCourse, goToControl, refreshCourses } = useCourse();
+    const { activeCourses, loading, error, goToCourse, refreshCourses } = useCourse();
     const [selectedSlug, setSelectedSlug] = useState<string>('');
 
     useEffect(() => {
@@ -111,18 +111,8 @@ export const CourseGatewayView: React.FC = () => {
                     </form>
                 )}
 
-                <div className="mt-6 pt-4 border-t border-[#f1f3f4] flex items-center justify-between text-[12px] text-[#5f6368]">
+                <div className="mt-6 pt-4 border-t border-[#f1f3f4] flex items-center justify-center text-[12px] text-[#5f6368]">
                     <span>פורטל הנהגה • גרסה {__APP_VERSION__}</span>
-                    <a
-                        href="/control"
-                        onClick={(e) => {
-                            e.preventDefault();
-                            goToControl();
-                        }}
-                        className="text-[#5f6368] hover:text-[#1a73e8] transition-colors underline-offset-2 hover:underline focus:outline-hidden focus:ring-2 focus:ring-[#1a73e8] rounded px-1"
-                    >
-                        מרכז שליטה
-                    </a>
                 </div>
             </div>
         </div>

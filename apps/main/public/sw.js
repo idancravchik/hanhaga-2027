@@ -5,7 +5,7 @@ self.addEventListener('message', (event) => {
   }
 });
 
-const CACHE_VERSION = 'hanhaga-v4';
+const CACHE_VERSION = 'hanhaga-v5';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 

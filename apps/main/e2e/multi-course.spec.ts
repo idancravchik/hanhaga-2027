@@ -7,6 +7,7 @@ test.describe('Multi-Course Portal E2E: Gateway, Isolation, Not-Found & Control 
 
         await expect(page.getByRole('heading', { name: 'פורטל הנהגה' })).toBeVisible({ timeout: 15000 });
         await expect(page.getByText('בחר קורס לכניסה')).toBeVisible();
+        await expect(page.getByRole('link', { name: 'מרכז שליטה' })).toHaveCount(0);
 
         const select = page.locator('#course-gateway-select');
         await expect(select).toBeVisible({ timeout: 15000 });

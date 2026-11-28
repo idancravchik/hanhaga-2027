@@ -84,8 +84,19 @@ describe('Portal Auth, Security & Service Worker Regression Tests', () => {
     assert.equal(headerMap['Referrer-Policy'], 'strict-origin-when-cross-origin');
     assert.ok(headerMap['Content-Security-Policy']?.includes("frame-ancestors 'none'"));
 
-    const swEntry = headersConfig.find((h) => h.source.includes('sw.js'));
+    const swEntry = headersConfig.find((h) => h.source === '/sw.js');
     assert.ok(swEntry, 'Service worker Cache-Control rule must exist');
+
+    for (const entry of headersConfig) {
+      assert.equal(entry.source.includes('('), false, `Hosting header source must use glob syntax without "(": ${entry.source}`);
+    }
+
+    for (const noCacheSource of ['/sw.js', '/index.html', '/manifest.webmanifest', '/', '/c/**']) {
+      const rule = headersConfig.find((h) => h.source === noCacheSource);
+      assert.ok(rule, `Missing Cache-Control rule for ${noCacheSource}`);
+      const cacheControl = rule.headers.find((h) => h.key === 'Cache-Control')?.value;
+      assert.equal(cacheControl, 'no-cache, no-store, must-revalidate', `${noCacheSource} must disable HTTP caching`);
+    }
   });
 
   test('Per-course faculty passcode preserves default fallback and honors custom hash override', async () => {
