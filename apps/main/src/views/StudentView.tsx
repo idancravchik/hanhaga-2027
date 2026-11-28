@@ -1,10 +1,10 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { ChevronLeft, UserCircle, Calendar, GraduationCap, Layers } from 'lucide-react';
-import { LOGO_URL, getUserAvatar, TAGS_CATALOG, getTagColorClasses } from '../config/constants';
+import { getUserAvatar, TAGS_CATALOG, getTagColorClasses } from '../config/constants';
+import { useCourse } from '../context/CourseContext';
 import { StudentGradesView } from '../components/exams/StudentGradesView';
 import { StudentScheduleView } from '../components/events/StudentScheduleView';
 import { MobileBottomNav } from '../components/navigation/MobileBottomNav';
-import { BulletinBoardBanner } from '../components/bulletin/BulletinBoardBanner';
 import { UserProfile, UserTag } from '../types/user';
 import { Exam, GradeRecord } from '../types/exam';
 import { CourseEvent, AttendanceMap } from '../types/event';
@@ -19,6 +19,10 @@ export interface StudentViewProps {
 }
 
 export default function StudentView({ profile, exams, grades, attendance, eventsList, setView }: StudentViewProps) {
+    const { currentCourse } = useCourse();
+    const courseName = currentCourse?.name || 'קורס הנהגה';
+    const courseLogo = currentCourse?.logoUrl || '/logo.png';
+
     const [selectedExam, setSelectedExamInternal] = useState<Exam | null>(null);
     const [mobileTab, setMobileTab] = useState<'all' | 'schedule' | 'grades'>('all');
 
@@ -102,12 +106,12 @@ export default function StudentView({ profile, exams, grades, attendance, events
             <header className="bg-white p-4 sm:p-6 rounded-[24px] border border-[#dadce0] mb-4 sm:mb-6">
                 <div className="flex justify-between items-start">
                     <div className="flex items-center gap-3">
-                        <img src={LOGO_URL} className="w-10 h-10 object-contain" alt="Logo" />
+                        <img src={courseLogo} className="w-10 h-10 object-contain rounded-lg" alt={courseName} />
                         <div className="w-px h-6 bg-[#dadce0]" />
                         <img src={getUserAvatar(profile?.role || 'student')} alt={profile?.role || 'student'} className="w-10 h-10 rounded-full border border-[#dadce0] object-cover" />
                         <div>
                             <h2 className="text-[20px] font-medium text-[#202124] leading-tight">שלום, {profile?.name || profile?.fullName}</h2>
-                            <p className="text-[#1a73e8] font-medium text-[12px] mt-1 leading-none">מחלקה {profile?.group}</p>
+                            <p className="text-[#1a73e8] font-medium text-[12px] mt-1 leading-none">{courseName} • מחלקה {profile?.group}</p>
                             
                             {visibleTags.length > 0 && (
                                 <div className="flex flex-wrap gap-1.5 mt-2.5">
@@ -127,8 +131,6 @@ export default function StudentView({ profile, exams, grades, attendance, events
                     <button onClick={() => setView('login')} title="התנתקות" aria-label="התנתקות מהמערכת" className="bg-[#f1f3f4] hover:bg-[#e8eaed] p-2.5 rounded-full text-[#3c4043] transition-all"><UserCircle size={22} aria-hidden="true" /></button>
                 </div>
             </header>
-
-            <BulletinBoardBanner boardId="students" />
 
             {(mobileTab === 'all' || mobileTab === 'schedule') && (
                 <div className="mb-6">

@@ -2,6 +2,7 @@ import React from 'react';
 import { Plus, Calendar, Edit2, Trash2 } from 'lucide-react';
 import { CourseEvent, AttendanceMap } from '@/types/event';
 import { UserProfile } from '@/types/user';
+import { useCourse } from '@/context/CourseContext';
 
 const AttendanceReportTable = React.lazy(() =>
     import('@/components/events/AttendanceReportTable').then((m) => ({ default: m.AttendanceReportTable }))
@@ -30,6 +31,8 @@ export const AdminEventsView: React.FC<AdminEventsViewProps> = ({
     onEditEvent,
     onDeleteEvent,
 }) => {
+    const { isReadOnlyArchive } = useCourse();
+
     return (
         <div className="space-y-4 sm:space-y-6 w-full" dir="rtl">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:p-6 rounded-[24px] border border-[#dadce0]">
@@ -37,12 +40,14 @@ export const AdminEventsView: React.FC<AdminEventsViewProps> = ({
                     <h3 className="text-[18px] sm:text-[20px] font-medium text-[#202124]">לוח אירועים ומפגשים ({eventsList.length})</h3>
                     <p className="text-[12px] text-[#5f6368] font-normal mt-0.5">ניהול מפגשים, מסעות ודיווחי נוכחות</p>
                 </div>
-                <button
-                    onClick={onOpenAddEvent}
-                    className="h-10 px-5 bg-[#1a73e8] hover:bg-[#1967d2] text-white rounded-full font-medium text-[13px] sm:text-[14px] flex items-center justify-center gap-1.5 transition-all w-full sm:w-auto"
-                >
-                    <Plus size={16} /> הוסף אירוע חדש
-                </button>
+                {!isReadOnlyArchive && (
+                    <button
+                        onClick={onOpenAddEvent}
+                        className="h-10 px-5 bg-[#1a73e8] hover:bg-[#1967d2] text-white rounded-full font-medium text-[13px] sm:text-[14px] flex items-center justify-center gap-1.5 transition-all w-full sm:w-auto"
+                    >
+                        <Plus size={16} /> הוסף אירוע חדש
+                    </button>
+                )}
             </div>
 
             {selectedAttendanceEvent ? (
@@ -83,23 +88,27 @@ export const AdminEventsView: React.FC<AdminEventsViewProps> = ({
                                                     onClick={() => setSelectedAttendanceEvent(ev)}
                                                     className="h-8 px-3 rounded-full bg-[#e8f0fe] hover:bg-[#d2e3fc] text-[#1a73e8] text-[12px] font-medium transition-colors flex items-center gap-1"
                                                 >
-                                                    <Calendar size={14} /> הזן נוכחות
+                                                    <Calendar size={14} /> {isReadOnlyArchive ? 'צפה בנוכחות' : 'הזן נוכחות'}
                                                 </button>
                                             )}
-                                            <button
-                                                onClick={() => onEditEvent(ev)}
-                                                className="p-2 hover:bg-[#f8f9fa] text-[#5f6368] hover:text-[#202124] rounded-full transition-colors"
-                                                title="ערוך אירוע"
-                                            >
-                                                <Edit2 size={16} />
-                                            </button>
-                                            <button
-                                                onClick={() => onDeleteEvent(ev)}
-                                                className="p-2 hover:bg-[#fce8e6] text-[#d93025] rounded-full transition-colors"
-                                                title="מחק אירוע"
-                                            >
-                                                <Trash2 size={16} />
-                                            </button>
+                                            {!isReadOnlyArchive && (
+                                                <>
+                                                    <button
+                                                        onClick={() => onEditEvent(ev)}
+                                                        className="p-2 hover:bg-[#f8f9fa] text-[#5f6368] hover:text-[#202124] rounded-full transition-colors"
+                                                        title="ערוך אירוע"
+                                                    >
+                                                        <Edit2 size={16} />
+                                                    </button>
+                                                    <button
+                                                        onClick={() => onDeleteEvent(ev)}
+                                                        className="p-2 hover:bg-[#fce8e6] text-[#d93025] rounded-full transition-colors"
+                                                        title="מחק אירוע"
+                                                    >
+                                                        <Trash2 size={16} />
+                                                    </button>
+                                                </>
+                                            )}
                                         </div>
                                     </div>
                                 ))

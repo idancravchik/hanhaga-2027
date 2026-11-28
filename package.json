@@ -13,7 +13,6 @@
     "type-check": "npm run type-check --prefix apps/main",
     "lint": "npm run lint --prefix apps/main",
     "seed:admin": "node scripts/seed-admin.mjs",
-    "keys": "node scripts/manage-api-keys.mjs",
     "backup": "node scripts/backup-firestore.mjs",
     "backup:verify": "node scripts/verify-backup.mjs"
   }

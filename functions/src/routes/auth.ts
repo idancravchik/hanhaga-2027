@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'node:crypto';
-import { db, adminAuth, PATHS } from '../config.js';
+import { db, adminAuth, getCoursePaths } from '../config.js';
+import { COURSE_ID_REGEX } from '../utils/courseContext.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 
 const router = Router();
@@ -38,21 +39,54 @@ export function matchesStaffNameServer(inputName: string, registeredName: string
   return false;
 }
 
-export function isPasscodeValidServer(passcode?: string | null): boolean {
+export function hashPasscodeServer(passcode: string): string {
+  return crypto.createHash('sha256').update(passcode.trim(), 'utf8').digest('hex');
+}
+
+export function isPasscodeValidServer(passcode?: string | null, customPasscodeHash?: string | null): boolean {
   if (!passcode) return false;
   const clean = passcode.trim();
+  if (!clean) return false;
+
+  const normalizedCustomHash =
+    typeof customPasscodeHash === 'string' ? customPasscodeHash.trim().toLowerCase() : '';
+  if (normalizedCustomHash && /^[a-f0-9]{64}$/.test(normalizedCustomHash)) {
+    const digestBuf = Buffer.from(hashPasscodeServer(clean), 'hex');
+    const targetBuf = Buffer.from(normalizedCustomHash, 'hex');
+    return digestBuf.length === targetBuf.length && crypto.timingSafeEqual(digestBuf, targetBuf);
+  }
+
   const envPasscode = (process.env.STAFF_PASSCODE || '').trim();
   if (envPasscode && clean === envPasscode) {
     return true;
   }
-  const digest = crypto.createHash('sha256').update(clean, 'utf8').digest('hex');
-  return digest === AUTHORIZED_PASSCODE_HASH;
+  return hashPasscodeServer(clean) === AUTHORIZED_PASSCODE_HASH;
 }
 
 // POST /api/v1/auth/login
 router.post('/login', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { name, phone, passcode, mode } = req.body || {};
+    const { courseId, courseSlug, name, phone, passcode, mode } = req.body || {};
+    const rawCourseId = String(courseId || courseSlug || req.header('x-course-id') || '').trim();
+
+    if (!rawCourseId || !COURSE_ID_REGEX.test(rawCourseId)) {
+      sendError(res, 400, 'INVALID_COURSE_ID', 'מזהה קורס חסר או לא תקין');
+      return;
+    }
+
+    const coursePaths = getCoursePaths(rawCourseId);
+    const courseSnap = await db.doc(coursePaths.META).get();
+    if (!courseSnap.exists) {
+      sendError(res, 400, 'COURSE_NOT_FOUND', 'הקורס המבוקש לא נמצא');
+      return;
+    }
+
+    const courseData = courseSnap.data() || {};
+    if (courseData.status !== 'active') {
+      sendError(res, 403, 'COURSE_INACTIVE', 'קורס זה אינו פעיל כרגע');
+      return;
+    }
+
     const normName = normalizeNameServer(name);
     const normPhone = normalizePhoneServer(phone);
 
@@ -66,16 +100,22 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    if (mode === 'staff' && !isPasscodeValidServer(passcode)) {
-      sendError(res, 401, 'UNAUTHORIZED', 'פרטי ההתחברות שגויים או שאינם מורשים בכרטיסייה זו');
-      return;
+    if (mode === 'staff') {
+      const configSnap = await db.doc(coursePaths.CONFIG).get();
+      const customPasscodeHash = configSnap.exists
+        ? (configSnap.data()?.staffPasscodeHash as string | undefined)
+        : undefined;
+      if (!isPasscodeValidServer(passcode, customPasscodeHash)) {
+        sendError(res, 401, 'UNAUTHORIZED', 'פרטי ההתחברות שגויים או שאינם מורשים בכרטיסייה זו');
+        return;
+      }
     }
 
-    let userDoc = await db.doc(`${PATHS.USERS}/${normPhone}`).get();
+    let userDoc = await db.doc(`${coursePaths.USERS}/${normPhone}`).get();
     let data: Record<string, any> | null = userDoc.exists ? (userDoc.data() || {}) : null;
 
     if (!userDoc.exists) {
-      const snap = await db.collection(PATHS.USERS).where('phone', '==', normPhone).limit(1).get();
+      const snap = await db.collection(coursePaths.USERS).where('phone', '==', normPhone).limit(1).get();
       if (!snap.empty) {
         userDoc = snap.docs[0] as any;
         data = userDoc.data() || {};
@@ -128,16 +168,19 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
     try {
       customToken = await adminAuth.createCustomToken(normPhone, {
         role: userRole,
+        courseId: rawCourseId,
         phone: normPhone
       });
     } catch (tokenErr) {
       console.warn('Custom token generation skipped or failed in current environment:', tokenErr);
     }
 
+    const profileId = userDoc.exists ? userDoc.id : normPhone;
     sendSuccess(res, {
       profile: {
-        id: userDoc.id,
-        phone: userDoc.id,
+        id: profileId,
+        phone: profileId,
+        courseId: rawCourseId,
         ...data,
         role: userRole
       },

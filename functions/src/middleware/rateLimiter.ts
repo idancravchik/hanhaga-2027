@@ -29,7 +29,7 @@ export function rateLimiter(
     cleanupStaleBuckets();
   }
 
-  const key = req.apiKeyInfo?.keyHash || req.ip || 'anonymous';
+  const key = req.ip || 'anonymous';
   const now = Date.now();
   const limit = RATE_LIMIT.MAX_REQUESTS;
   const windowMs = RATE_LIMIT.WINDOW_MS;

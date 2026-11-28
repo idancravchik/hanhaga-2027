@@ -1,7 +1,9 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { onAuthStateChanged, signInAnonymously, signInWithCustomToken, signOut, User } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
-import { auth, db, appId } from '@/config/firebase';
+import React, { createContext, useCallback, useContext, useState, useEffect, ReactNode } from 'react';
+import { onIdTokenChanged, signInAnonymously, signInWithCustomToken, signOut, User } from 'firebase/auth';
+import { getDoc, getDocs, limit, query, where } from 'firebase/firestore';
+import { auth, db } from '@/config/firebase';
+import { courseColRef, courseConfigDocRef, courseItemDocRef } from '@/config/paths';
+import { useCourse } from '@/context/CourseContext';
 import { UserProfile, UserRole } from '@/types/user';
 import { normalizeName, normalizePhone } from '@/utils/normalize';
 
@@ -9,22 +11,27 @@ interface AuthContextType {
     user: User | null;
     profile: UserProfile | null;
     role: UserRole | null;
+    isSuperAdmin: boolean;
     loading: boolean;
     loginStudent: (name: string, phone: string, usersList: UserProfile[]) => Promise<{ success: boolean; message?: string }>;
     requestStaffOTP: (phone: string, name: string, usersList: UserProfile[]) => Promise<{ success: boolean; step?: 'otp'; message?: string; roleFound?: UserRole }>;
     verifyStaffOTP: (otp: string, pendingUser?: UserProfile | null) => Promise<{ success: boolean; message?: string }>;
-    loginStaffWithStaticPasscode: (name: string, phone: string, passcode: string, usersList: UserProfile[]) => Promise<{ success: boolean; message?: string }>;
+    loginStaffWithStaticPasscode: (name: string, phone: string, passcode: string, usersList: UserProfile[], customPasscodeHash?: string | null) => Promise<{ success: boolean; message?: string }>;
     logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const STORAGE_KEY = 'hanhaga_profile';
+const STORAGE_KEY_PREFIX = 'hanhaga_profile_';
 const SESSION_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours
 const UNIFORM_AUTH_ERROR = 'פרטי ההתחברות שגויים או שאינם מורשים בכרטיסייה זו.';
 
 // Fallback SHA-256 digest of the authorized staff passcode (used when server endpoint is offline/unavailable)
 const AUTHORIZED_PASSCODE_HASH = '2441b25cc6a2a3d9831706510f8de574dd684da6a26bce45d3c7e896543a4608';
+
+const getCourseStorageKey = (courseId: string): string => {
+    return courseId ? `${STORAGE_KEY_PREFIX}${courseId}` : '';
+};
 
 const computeSHA256 = (str: string): string => {
     function rightRotate(value: number, amount: number) {
@@ -105,9 +112,16 @@ const computeSHA256 = (str: string): string => {
     return result;
 };
 
-const isPasscodeValid = (passcode?: string | null): boolean => {
+const isPasscodeValid = (passcode?: string | null, customPasscodeHash?: string | null): boolean => {
     if (!passcode) return false;
     const clean = passcode.trim();
+    if (!clean) return false;
+
+    const normalizedCustom = typeof customPasscodeHash === 'string' ? customPasscodeHash.trim().toLowerCase() : '';
+    if (normalizedCustom && /^[a-f0-9]{64}$/.test(normalizedCustom)) {
+        return computeSHA256(clean) === normalizedCustom;
+    }
+
     if (computeSHA256(clean) === AUTHORIZED_PASSCODE_HASH) {
         return true;
     }
@@ -118,28 +132,104 @@ const isPasscodeValid = (passcode?: string | null): boolean => {
     return false;
 };
 
-const getStaffToken = (phone: string = '', passcode?: string) => {
+const getStaffToken = (phone: string = '', passcode?: string, customPasscodeHash?: string | null) => {
     const normPhone = normalizePhone(phone);
     if (!normPhone) return '';
-    const secret = passcode?.trim() || AUTHORIZED_PASSCODE_HASH.substring(0, 16) || (import.meta.env.VITE_STAFF_PASSCODE || '').trim();
+    const cleanCustom = typeof customPasscodeHash === 'string' ? customPasscodeHash.trim().toLowerCase() : '';
+    const hash =
+        cleanCustom && /^[a-f0-9]{64}$/.test(cleanCustom)
+            ? cleanCustom
+            : passcode?.trim()
+                ? computeSHA256(passcode.trim())
+                : AUTHORIZED_PASSCODE_HASH;
     try {
-        return btoa(`${normPhone}:${secret}`);
+        return btoa(`${normPhone}:${hash.substring(0, 16)}`);
     } catch {
         return '';
     }
 };
 
-const isValidStaffToken = (phone: string = '', token?: string): boolean => {
+const isValidStaffToken = (phone: string = '', token?: string, customPasscodeHash?: string | null): boolean => {
     if (!phone || !token) return false;
     const normPhone = normalizePhone(phone);
+    const cleanCustom = typeof customPasscodeHash === 'string' ? customPasscodeHash.trim().toLowerCase() : '';
+
+    if (cleanCustom && /^[a-f0-9]{64}$/.test(cleanCustom)) {
+        return token === btoa(`${normPhone}:${cleanCustom.substring(0, 16)}`);
+    }
+
     const envPasscode = (import.meta.env.VITE_STAFF_PASSCODE || '').trim();
     const validTokens = [
         btoa(`${normPhone}:${AUTHORIZED_PASSCODE_HASH.substring(0, 16)}`),
+        envPasscode ? btoa(`${normPhone}:${computeSHA256(envPasscode).substring(0, 16)}`) : '',
         envPasscode ? btoa(`${normPhone}:${envPasscode}`) : ''
     ].filter(Boolean);
 
-    return validTokens.includes(token);
+    if (validTokens.includes(token)) {
+        return true;
+    }
+
+    // Before config/settings resolves on initial mount, allow well-formed 16-hex digest tokens
+    // and enforce exact match against config/settings in verifyStaffSession.
+    if (customPasscodeHash === undefined) {
+        try {
+            const decoded = atob(token);
+            const [tokenPhone, prefix] = decoded.split(':');
+            return tokenPhone === normPhone && /^[a-f0-9]{16}$/i.test(prefix || '');
+        } catch {
+            return false;
+        }
+    }
+
+    return false;
 };
+
+const readStoredProfile = (courseId: string): UserProfile | null => {
+    const storageKey = getCourseStorageKey(courseId);
+    if (!storageKey || typeof window === 'undefined') return null;
+    try {
+        const raw = localStorage.getItem(storageKey);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+            if (parsed.expiresAt && Date.now() > parsed.expiresAt) {
+                localStorage.removeItem(storageKey);
+                return null;
+            }
+            const p = parsed.profile || parsed;
+            if (!p) return null;
+
+            // SEC-05: Prevent client-side role escalation via localStorage tampering
+            if (p.role && p.role !== 'student') {
+                const phone = p.phone || p.id;
+                if (!phone || !isValidStaffToken(phone, parsed.staffToken)) {
+                    console.warn('[SECURITY] Forged or unverified staff session detected in localStorage. Clearing session.');
+                    localStorage.removeItem(storageKey);
+                    return null;
+                }
+            }
+            return p;
+        }
+        return null;
+    } catch {
+        return null;
+    }
+};
+
+async function findCourseUserDocByPhone(courseId: string, normPhone: string): Promise<{ id: string; data: Record<string, any> } | null> {
+    const directSnap = await getDoc(courseItemDocRef(db, courseId, 'users', normPhone));
+    if (directSnap.exists()) {
+        return { id: directSnap.id, data: directSnap.data() };
+    }
+    const qSnap = await getDocs(
+        query(courseColRef(db, courseId, 'users'), where('phone', '==', normPhone), limit(1))
+    );
+    if (!qSnap.empty) {
+        const first = qSnap.docs[0];
+        return { id: first.id, data: first.data() };
+    }
+    return null;
+}
 
 // SEC-HIGH-01: Require exact normalized full-name match or exact first-word match (minimum 2 chars), blocking 1-char substrings
 export const matchesStaffName = (inputName: string, registeredName: string): boolean => {
@@ -156,66 +246,111 @@ export const matchesStaffName = (inputName: string, registeredName: string): boo
 };
 
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-    const [user, setUser] = useState<User | null>(null);
-    const [profile, setProfile] = useState<UserProfile | null>(() => {
-        try {
-            const raw = localStorage.getItem(STORAGE_KEY);
-            if (!raw) return null;
-            const parsed = JSON.parse(raw);
-            if (parsed && typeof parsed === 'object') {
-                if (parsed.expiresAt && Date.now() > parsed.expiresAt) {
-                    localStorage.removeItem(STORAGE_KEY);
-                    return null;
-                }
-                const p = parsed.profile || parsed;
-                if (!p) return null;
+    const { courseId, routeMode, isInactiveCourse, loading: courseLoading } = useCourse();
 
-                // SEC-05: Prevent client-side role escalation via localStorage tampering
-                if (p.role && p.role !== 'student') {
-                    const phone = p.phone || p.id;
-                    if (!phone || !isValidStaffToken(phone, parsed.staffToken)) {
-                        console.warn('[SECURITY] Forged or unverified staff session detected in localStorage. Clearing session.');
-                        localStorage.removeItem(STORAGE_KEY);
-                        return null;
-                    }
-                }
-                return p;
-            }
-            return null;
-        } catch {
-            return null;
-        }
-    });
+    const [user, setUser] = useState<User | null>(null);
+    const [isSuperAdmin, setIsSuperAdmin] = useState<boolean>(false);
+    const [authCourseId, setAuthCourseId] = useState<string | null>(null);
+    const [profile, setProfile] = useState<UserProfile | null>(() => readStoredProfile(courseId));
     const [loading, setLoading] = useState(true);
     const [pendingStaffUser, setPendingStaffUser] = useState<UserProfile | null>(null);
 
+    // Reload course-scoped localStorage profile whenever active courseId changes
     useEffect(() => {
-        const unsub = onAuthStateChanged(auth, (u) => {
+        setProfile(readStoredProfile(courseId));
+        setPendingStaffUser(null);
+    }, [courseId]);
+
+    useEffect(() => {
+        let active = true;
+        const unsub = onIdTokenChanged(auth, async (u) => {
+            if (!active) return;
             setUser(u);
-            setLoading(false);
+            if (u) {
+                try {
+                    const tokenResult = await u.getIdTokenResult();
+                    if (active) {
+                        const claims = tokenResult.claims || {};
+                        setIsSuperAdmin(claims.isSuperAdmin === true);
+                        setAuthCourseId(typeof claims.courseId === 'string' ? claims.courseId : null);
+                    }
+                } catch {
+                    if (active) {
+                        setIsSuperAdmin(false);
+                        setAuthCourseId(null);
+                    }
+                }
+            } else {
+                setIsSuperAdmin(false);
+                setAuthCourseId(null);
+            }
+            if (active) setLoading(false);
         });
 
-        // Ensure anonymous fallback auth so Firebase Firestore config/login calls are authenticated
-        signInAnonymously(auth).catch((err) => {
-            console.error('Anonymous auth error:', err);
-            setLoading(false);
-        });
-
-        return () => unsub();
+        return () => {
+            active = false;
+            unsub();
+        };
     }, []);
 
-    // Ensure auth is active whenever a profile exists (e.g. restored from localStorage)
+    // Ensure anonymous fallback auth when inside an active course (never overwrite a super_admin or active Firebase session)
     useEffect(() => {
-        if (profile && !auth.currentUser) {
+        if (loading || courseLoading) return;
+        if (routeMode !== 'course' || isInactiveCourse) return;
+        if (!auth.currentUser) {
             signInAnonymously(auth).catch((err) => {
-                console.error('Re-auth error for active profile:', err);
+                console.error('Anonymous auth error:', err);
             });
         }
-    }, [profile, user]);
+    }, [loading, courseLoading, routeMode, isInactiveCourse, user]);
+
+    const ensureAuth = async () => {
+        if (auth.currentUser && !isSuperAdmin && authCourseId && courseId && authCourseId !== courseId) {
+            try {
+                await signOut(auth);
+            } catch (err) {
+                console.warn('Sign out before re-auth error:', err);
+            }
+        }
+        if (!auth.currentUser) {
+            try {
+                await signInAnonymously(auth);
+            } catch (err) {
+                console.error('Ensure auth error:', err);
+            }
+        }
+    };
+
+    const setSessionProfile = useCallback(
+        (p: UserProfile | null, usedPasscode?: string) => {
+            setProfile(p);
+            const storageKey = getCourseStorageKey(courseId);
+            if (!storageKey) return;
+            if (p) {
+                const expiresAt = Date.now() + SESSION_DURATION_MS;
+                const staffToken = (p.role && p.role !== 'student') ? getStaffToken(p.phone || p.id || '', usedPasscode) : undefined;
+                localStorage.setItem(storageKey, JSON.stringify({ profile: p, expiresAt, staffToken }));
+            } else {
+                localStorage.removeItem(storageKey);
+            }
+        },
+        [courseId]
+    );
+
+    // Clear stale localStorage session if the active Firebase custom-token claims belong to a different course
+    useEffect(() => {
+        if (loading || routeMode !== 'course' || !courseId || !profile) return;
+        if (isSuperAdmin) return;
+        if (authCourseId && authCourseId !== courseId) {
+            console.warn(`[AUTH] Active Firebase token is scoped to course "${authCourseId}", not "${courseId}". Clearing stale session.`);
+            setSessionProfile(null);
+        }
+    }, [loading, routeMode, courseId, profile, isSuperAdmin, authCourseId, setSessionProfile]);
 
     // Security Guard: Verify privileged roles (admin, instructor, assistant, inspector) to prevent client-side role escalation
     useEffect(() => {
-        if (!profile || profile.role === 'student') return;
+        if (loading || !courseId || !profile || profile.role === 'student') return;
+        if (!isSuperAdmin && authCourseId && authCourseId !== courseId) return;
         const rawPhone = profile.phone || profile.id;
         if (!rawPhone) return;
         const normPhone = normalizePhone(rawPhone);
@@ -223,9 +358,31 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         const verifyStaffSession = async () => {
             try {
                 await ensureAuth();
-                const userDoc = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', normPhone));
-                if (userDoc.exists()) {
-                    const data = userDoc.data();
+                const [foundDoc, configSnap] = await Promise.all([
+                    findCourseUserDocByPhone(courseId, normPhone),
+                    getDoc(courseConfigDocRef(db, courseId)).catch(() => null),
+                ]);
+
+                const storageKey = getCourseStorageKey(courseId);
+                const rawStored = storageKey ? localStorage.getItem(storageKey) : null;
+                let storedStaffToken: string | undefined;
+                if (rawStored) {
+                    try {
+                        storedStaffToken = JSON.parse(rawStored)?.staffToken;
+                    } catch {
+                        storedStaffToken = undefined;
+                    }
+                }
+                const isFirebaseVerifiedUser = Boolean(auth.currentUser && !auth.currentUser.isAnonymous);
+                const customHash = configSnap && configSnap.exists() ? (configSnap.data()?.staffPasscodeHash || null) : null;
+                if (!isFirebaseVerifiedUser && !isValidStaffToken(normPhone, storedStaffToken, customHash)) {
+                    console.warn('[SECURITY] Staff session token mismatch for course config. Clearing session.');
+                    setSessionProfile(null);
+                    return;
+                }
+
+                if (foundDoc) {
+                    const data = foundDoc.data;
                     if (data.role !== profile.role) {
                         console.warn('[SECURITY] Role mismatch detected! Demoting session.');
                         setSessionProfile({ ...profile, role: (data.role || 'student') });
@@ -241,34 +398,38 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 console.warn('Role verification check failed:', err);
             }
         };
-        verifyStaffSession();
-    }, [profile?.role, profile?.id, profile?.phone]);
-
-    const ensureAuth = async () => {
-        if (!auth.currentUser) {
-            try {
-                await signInAnonymously(auth);
-            } catch (err) {
-                console.error('Ensure auth error:', err);
-            }
-        }
-    };
+        void verifyStaffSession();
+    }, [loading, isSuperAdmin, authCourseId, courseId, profile?.role, profile?.id, profile?.phone, setSessionProfile]);
 
     const role: UserRole | null = profile?.role ? (profile.role.toLowerCase() as UserRole) : null;
 
-    const setSessionProfile = (p: UserProfile | null, usedPasscode?: string) => {
-        setProfile(p);
-        if (p) {
-            const expiresAt = Date.now() + SESSION_DURATION_MS;
-            const staffToken = (p.role && p.role !== 'student') ? getStaffToken(p.phone || p.id || '', usedPasscode) : undefined;
-            localStorage.setItem(STORAGE_KEY, JSON.stringify({ profile: p, expiresAt, staffToken }));
+    const signInWithCourseCustomToken = async (customToken?: string | null): Promise<boolean> => {
+        if (customToken) {
+            try {
+                if (auth.currentUser && !isSuperAdmin && authCourseId && courseId && authCourseId !== courseId) {
+                    await signOut(auth);
+                }
+                await signInWithCustomToken(auth, customToken);
+                const tokenResult = await auth.currentUser?.getIdTokenResult();
+                const claims = tokenResult?.claims || {};
+                setIsSuperAdmin(claims.isSuperAdmin === true);
+                setAuthCourseId(typeof claims.courseId === 'string' ? claims.courseId : null);
+            } catch (tokenErr) {
+                console.warn('signInWithCustomToken fallback to ensureAuth:', tokenErr);
+                await ensureAuth();
+            }
         } else {
-            localStorage.removeItem(STORAGE_KEY);
+            await ensureAuth();
         }
+        return Boolean(auth.currentUser);
     };
 
     // Student Login: Validates against server endpoint first, falling back to user list or direct Firestore lookup
     const loginStudent = async (name: string, phone: string, usersList: UserProfile[]): Promise<{ success: boolean; message?: string }> => {
+        if (!courseId) {
+            return { success: false, message: 'לא נבחר קורס פעיל' };
+        }
+
         const normName = normalizeName(name);
         const normPhone = normalizePhone(phone);
 
@@ -283,29 +444,29 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         try {
             const res = await fetch('/api/v1/auth/login', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: normName, phone: normPhone, mode: 'student' }),
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Course-Id': courseId,
+                },
+                body: JSON.stringify({ courseId, name: normName, phone: normPhone, mode: 'student' }),
             });
-            if (res.ok) {
-                const json = await res.json();
-                if (json.success && json.data?.profile) {
-                    const serverProfile: UserProfile = json.data.profile;
-                    if (json.data.customToken) {
-                        try {
-                            await signInWithCustomToken(auth, json.data.customToken);
-                        } catch (tokenErr) {
-                            console.warn('signInWithCustomToken fallback to ensureAuth:', tokenErr);
-                            await ensureAuth();
+            const contentType = res.headers.get('content-type') || '';
+            if (contentType.includes('application/json')) {
+                if (res.ok) {
+                    const json = await res.json();
+                    if (json.success && json.data?.profile) {
+                        const serverProfile: UserProfile = json.data.profile;
+                        const signedIn = await signInWithCourseCustomToken(json.data.customToken);
+                        if (!signedIn) {
+                            return { success: false, message: 'שגיאה בחיבור לשירות האימות. נסה שוב או רענן את העמוד.' };
                         }
-                    } else {
-                        await ensureAuth();
+                        setSessionProfile(serverProfile);
+                        return { success: true };
                     }
-                    setSessionProfile(serverProfile);
-                    return { success: true };
+                } else if (res.status === 400 || res.status === 401 || res.status === 403) {
+                    const json = await res.json().catch(() => null);
+                    return { success: false, message: json?.error?.message || UNIFORM_AUTH_ERROR };
                 }
-            } else if (res.status === 400 || res.status === 401) {
-                const json = await res.json().catch(() => null);
-                return { success: false, message: json?.error?.message || UNIFORM_AUTH_ERROR };
             }
         } catch (serverErr) {
             console.warn('[AUTH] Server endpoint unreachable, falling back to direct Firestore:', serverErr);
@@ -321,12 +482,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (!found) {
             try {
                 await ensureAuth();
-                const userDoc = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', normPhone));
-                if (userDoc.exists()) {
-                    const data = userDoc.data();
-                    const uName = normalizeName(data.name || data.fullName);
+                const foundDoc = await findCourseUserDocByPhone(courseId, normPhone);
+                if (foundDoc) {
+                    const uName = normalizeName(foundDoc.data.name || foundDoc.data.fullName);
                     if (uName === normName) {
-                        found = { id: userDoc.id, phone: userDoc.id, ...data } as UserProfile;
+                        found = { id: foundDoc.id, phone: foundDoc.id, ...foundDoc.data } as UserProfile;
                     }
                 }
             } catch (err) {
@@ -344,6 +504,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         }
 
         await ensureAuth();
+        if (!auth.currentUser) {
+            return { success: false, message: 'שגיאה בחיבור לשירות האימות. נסה שוב או רענן את העמוד.' };
+        }
         const fullProfile: UserProfile = { ...found, role: 'student' };
         setSessionProfile(fullProfile);
         return { success: true };
@@ -355,6 +518,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         name: string,
         usersList: UserProfile[]
     ): Promise<{ success: boolean; step?: 'otp'; message?: string; roleFound?: UserRole }> => {
+        if (!courseId) {
+            return { success: false, message: 'לא נבחר קורס פעיל' };
+        }
+
         const normName = normalizeName(name);
         const normPhone = normalizePhone(phone);
 
@@ -375,12 +542,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (!found) {
             try {
                 await ensureAuth();
-                const userDoc = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', normPhone));
-                if (userDoc.exists()) {
-                    const data = userDoc.data();
-                    const uName = normalizeName(data.name || data.fullName);
+                const foundDoc = await findCourseUserDocByPhone(courseId, normPhone);
+                if (foundDoc) {
+                    const uName = normalizeName(foundDoc.data.name || foundDoc.data.fullName);
                     if (matchesStaffName(normName, uName)) {
-                        found = { id: userDoc.id, phone: userDoc.id, ...data } as UserProfile;
+                        found = { id: foundDoc.id, phone: foundDoc.id, ...foundDoc.data } as UserProfile;
                     }
                 }
             } catch (err) {
@@ -459,8 +625,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         name: string,
         phone: string,
         passcode: string,
-        usersList: UserProfile[]
+        usersList: UserProfile[],
+        customPasscodeHash?: string | null
     ): Promise<{ success: boolean; message?: string }> => {
+        if (!courseId) {
+            return { success: false, message: 'לא נבחר קורס פעיל' };
+        }
+
         const normName = normalizeName(name);
         const normPhone = normalizePhone(phone);
 
@@ -475,36 +646,36 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         try {
             const res = await fetch('/api/v1/auth/login', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: normName, phone: normPhone, passcode, mode: 'staff' }),
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Course-Id': courseId,
+                },
+                body: JSON.stringify({ courseId, name: normName, phone: normPhone, passcode, mode: 'staff' }),
             });
-            if (res.ok) {
-                const json = await res.json();
-                if (json.success && json.data?.profile) {
-                    const serverProfile: UserProfile = json.data.profile;
-                    if (json.data.customToken) {
-                        try {
-                            await signInWithCustomToken(auth, json.data.customToken);
-                        } catch (tokenErr) {
-                            console.warn('signInWithCustomToken fallback to ensureAuth:', tokenErr);
-                            await ensureAuth();
+            const contentType = res.headers.get('content-type') || '';
+            if (contentType.includes('application/json')) {
+                if (res.ok) {
+                    const json = await res.json();
+                    if (json.success && json.data?.profile) {
+                        const serverProfile: UserProfile = json.data.profile;
+                        const signedIn = await signInWithCourseCustomToken(json.data.customToken);
+                        if (!signedIn) {
+                            return { success: false, message: 'שגיאה בחיבור לשירות האימות. נסה שוב או רענן את העמוד.' };
                         }
-                    } else {
-                        await ensureAuth();
+                        setSessionProfile(serverProfile, passcode);
+                        return { success: true };
                     }
-                    setSessionProfile(serverProfile, passcode);
-                    return { success: true };
+                } else if (res.status === 400 || res.status === 401 || res.status === 403) {
+                    const json = await res.json().catch(() => null);
+                    return { success: false, message: json?.error?.message || UNIFORM_AUTH_ERROR };
                 }
-            } else if (res.status === 400 || res.status === 401) {
-                const json = await res.json().catch(() => null);
-                return { success: false, message: json?.error?.message || UNIFORM_AUTH_ERROR };
             }
         } catch (serverErr) {
             console.warn('[AUTH] Server staff login unreachable, falling back to direct client validation:', serverErr);
         }
 
         // 2. Fallback to client-side validation if offline or server unreachable
-        if (!isPasscodeValid(passcode)) {
+        if (!isPasscodeValid(passcode, customPasscodeHash)) {
             return { success: false, message: 'קוד גישה סטטי שגוי' };
         }
 
@@ -520,12 +691,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (!found) {
             try {
                 await ensureAuth();
-                const userDoc = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', normPhone));
-                if (userDoc.exists()) {
-                    const data = userDoc.data();
-                    const uName = normalizeName(data.name || data.fullName);
+                const foundDoc = await findCourseUserDocByPhone(courseId, normPhone);
+                if (foundDoc) {
+                    const uName = normalizeName(foundDoc.data.name || foundDoc.data.fullName);
                     if (matchesStaffName(normName, uName)) {
-                        found = { id: userDoc.id, phone: userDoc.id, ...data } as UserProfile;
+                        found = { id: foundDoc.id, phone: foundDoc.id, ...foundDoc.data } as UserProfile;
                     }
                 }
             } catch (err) {
@@ -549,6 +719,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     tags: []
                 };
                 await ensureAuth();
+                if (!auth.currentUser) {
+                    return { success: false, message: 'שגיאה בחיבור לשירות האימות. נסה שוב או רענן את העמוד.' };
+                }
                 setSessionProfile(masterAdmin, passcode);
                 return { success: true };
             }
@@ -564,6 +737,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         }
 
         await ensureAuth();
+        if (!auth.currentUser) {
+            return { success: false, message: 'שגיאה בחיבור לשירות האימות. נסה שוב או רענן את העמוד.' };
+        }
         setSessionProfile(found, passcode);
         return { success: true };
     };
@@ -571,15 +747,19 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const logout = async () => {
         setSessionProfile(null);
         setPendingStaffUser(null);
+        setAuthCourseId(null);
+        setIsSuperAdmin(false);
         try {
             await signOut(auth);
         } catch (err) {
             console.warn('Sign out error:', err);
         }
-        try {
-            await signInAnonymously(auth);
-        } catch (err) {
-            console.error('Sign in anonymously error on logout:', err);
+        if (routeMode === 'course' && !isInactiveCourse) {
+            try {
+                await signInAnonymously(auth);
+            } catch (err) {
+                console.error('Sign in anonymously error on logout:', err);
+            }
         }
     };
 
@@ -589,6 +769,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 user,
                 profile,
                 role,
+                isSuperAdmin,
                 loading,
                 loginStudent,
                 requestStaffOTP,

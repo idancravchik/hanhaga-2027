@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Loader2, KeyRound, UserCheck, Shield } from 'lucide-react';
-import { LOGO_URL } from '@/config/constants';
 import { useAuth } from '@/context/AuthContext';
+import { useCourse } from '@/context/CourseContext';
 import { UserProfile } from '@/types/user';
 
 interface LoginViewProps {
@@ -9,6 +9,7 @@ interface LoginViewProps {
     siteSettings?: {
         isSiteClosed?: boolean;
         staffLoginMethod?: 'otp' | 'passcode';
+        staffPasscodeHash?: string;
     };
     showToast: (message: string, type?: 'success' | 'error') => void;
     onLoginSuccess?: () => void;
@@ -18,6 +19,10 @@ type LoginTab = 'student' | 'staff';
 
 export const LoginView: React.FC<LoginViewProps> = ({ usersList, siteSettings, showToast, onLoginSuccess }) => {
     const { loginStudent, requestStaffOTP, verifyStaffOTP, loginStaffWithStaticPasscode } = useAuth();
+    const { currentCourse } = useCourse();
+
+    const courseName = currentCourse?.name || 'קורס הנהגה';
+    const courseLogo = currentCourse?.logoUrl || '/logo.png';
 
     const [tab, setTab] = useState<LoginTab>('student');
     const staffMode = siteSettings?.staffLoginMethod || 'passcode';
@@ -53,7 +58,13 @@ export const LoginView: React.FC<LoginViewProps> = ({ usersList, siteSettings, s
 
         if (staffMode === 'passcode') {
             setLoading(true);
-            const res = await loginStaffWithStaticPasscode(name.trim(), phone.trim(), passcode.trim(), usersList);
+            const res = await loginStaffWithStaticPasscode(
+                name.trim(),
+                phone.trim(),
+                passcode.trim(),
+                usersList,
+                siteSettings?.staffPasscodeHash
+            );
             setLoading(false);
             if (res.success) {
                 showToast('התחברת בהצלחה כאיש צוות!', 'success');
@@ -100,11 +111,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ usersList, siteSettings, s
 
                 {/* Logo & Title */}
                 <div className="flex justify-center mb-4">
-                    <img src={LOGO_URL} className="w-16 h-16 sm:w-20 sm:h-20 object-contain" alt="Logo" />
+                    <img src={courseLogo} className="w-16 h-16 sm:w-20 sm:h-20 object-contain rounded-xl" alt={courseName} />
                 </div>
 
-                <h1 className="text-[28px] font-medium text-center text-[#202124] tracking-tight mb-1 font-sans">מערכת הנהגה</h1>
-                <p className="text-center text-[#5f6368] text-[14px] mb-6 font-normal">ניהול והערכה לקורסי מנהיגות</p>
+                <h1 className="text-[28px] font-medium text-center text-[#202124] tracking-tight mb-1 font-sans">{courseName}</h1>
+                <p className="text-center text-[#5f6368] text-[14px] mb-6 font-normal">פורטל חניכים ומדריכים</p>
 
                 {/* Tab Switcher */}
                 <div className="flex bg-white p-1 rounded-full mb-6 border border-[#dadce0]">
@@ -270,7 +281,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ usersList, siteSettings, s
                 {/* Application Version Tag */}
                 <div className="mt-6 pt-4 border-t border-[#f1f3f4] text-center" aria-label="פרטי גרסה">
                     <span className="text-[12px] text-[#5f6368] font-normal tracking-wide">
-                        גרסה 1.0.0 • קורס הנהגה
+                        גרסה {__APP_VERSION__} • {currentCourse?.name || 'קורס הנהגה'}
                     </span>
                 </div>
             </div>

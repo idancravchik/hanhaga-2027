@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, Download, Check, X } from 'lucide-react';
+import { Search, Download, Check, X, Loader2 } from 'lucide-react';
 import { UserProfile } from '@/types/user';
 import { CourseEvent, AttendanceMap } from '@/types/event';
 import { Exam, GradeRecord } from '@/types/exam';
@@ -17,6 +17,7 @@ export interface AdminReportsViewProps {
     grades: Record<string, GradeRecord | any>;
     handleSelectStudentProfile: (student: UserProfile) => void;
     handleExportCSV: () => void;
+    isLoading?: boolean;
 }
 
 export const AdminReportsView: React.FC<AdminReportsViewProps> = ({
@@ -32,6 +33,7 @@ export const AdminReportsView: React.FC<AdminReportsViewProps> = ({
     grades,
     handleSelectStudentProfile,
     handleExportCSV,
+    isLoading = false,
 }) => {
     return (
         <div className="space-y-6">
@@ -100,7 +102,19 @@ export const AdminReportsView: React.FC<AdminReportsViewProps> = ({
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-[#dadce0]">
-                            {filteredStudents.length === 0 ? (
+                            {isLoading && filteredStudents.length === 0 ? (
+                                <tr>
+                                    <td
+                                        colSpan={3 + attendanceEvents.length + exams.length}
+                                        className="text-center p-10 text-[13px] font-normal text-[#5f6368]"
+                                    >
+                                        <div className="inline-flex items-center gap-2">
+                                            <Loader2 size={18} className="animate-spin text-[#1a73e8]" />
+                                            <span>טוען נתוני חניכים...</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            ) : filteredStudents.length === 0 ? (
                                 <tr>
                                     <td
                                         colSpan={3 + attendanceEvents.length + exams.length}

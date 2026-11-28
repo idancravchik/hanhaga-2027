@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Check, X, Search, UserCheck } from 'lucide-react';
-import { doc, writeBatch } from 'firebase/firestore';
+import { writeBatch } from 'firebase/firestore';
 import { signInAnonymously } from 'firebase/auth';
-import { db, auth, appId } from '@/config/firebase';
+import { db, auth } from '@/config/firebase';
+import { courseItemDocRef } from '@/config/paths';
+import { useCourse } from '@/context/CourseContext';
 import { CourseEvent, AttendanceMap, AttendanceStatus } from '@/types/event';
 import { UserProfile } from '@/types/user';
 
@@ -21,6 +23,7 @@ export const AttendanceReportTable: React.FC<AttendanceReportTableProps> = ({
     onClose,
     showToast,
 }) => {
+    const { courseId, isReadOnlyArchive } = useCourse();
     const [tempAtt, setTempAtt] = useState<Record<string, AttendanceStatus | undefined>>(() => {
         const initial: Record<string, AttendanceStatus | undefined> = {};
         students.forEach((s) => {
@@ -68,11 +71,16 @@ export const AttendanceReportTable: React.FC<AttendanceReportTableProps> = ({
     });
 
     const handleToggleStatus = (studentId: string, status: AttendanceStatus) => {
+        if (isReadOnlyArchive) return;
         setIsDirty(true);
         setTempAtt((prev) => ({ ...prev, [studentId]: status }));
     };
 
     const handleSaveAll = async () => {
+        if (!courseId || isReadOnlyArchive) {
+            showToast('הקורס במצב ארכיון לקריאה בלבד — לא ניתן לעדכן נוכחות', 'error');
+            return;
+        }
         setLoading(true);
         try {
             // Ensure auth is active before writing to Firestore
@@ -90,7 +98,7 @@ export const AttendanceReportTable: React.FC<AttendanceReportTableProps> = ({
                 for (const sId of chunk) {
                     const status = tempAtt[sId];
                     if (status !== undefined) {
-                        const ref = doc(db, 'artifacts', appId, 'public', 'data', 'attendance', sId);
+                        const ref = courseItemDocRef(db, courseId, 'attendance', sId);
                         batch.set(ref, { [event.id]: status }, { merge: true });
                         opCount++;
                     }
@@ -239,10 +247,10 @@ export const AttendanceReportTable: React.FC<AttendanceReportTableProps> = ({
                 <button
                     type="button"
                     onClick={handleSaveAll}
-                    disabled={loading}
+                    disabled={loading || isReadOnlyArchive}
                     className="flex-1 h-10 bg-[#1a73e8] hover:bg-[#1967d2] text-white rounded-full font-medium text-[14px] transition-all disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                    {loading ? 'שומר נוכחות...' : isDirty ? 'שמור שינויים בנוכחות *' : 'שמור נוכחות'}
+                    {isReadOnlyArchive ? 'מצב ארכיון (קריאה בלבד)' : loading ? 'שומר נוכחות...' : isDirty ? 'שמור שינויים בנוכחות *' : 'שמור נוכחות'}
                 </button>
             </div>
         </div>

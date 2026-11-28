@@ -61,6 +61,7 @@ const mainDistDir = path.join(rootDir, 'apps', 'main', 'dist');
 if (!fs.existsSync(mainDistDir)) {
   throw new Error(`Expected build output at ${mainDistDir}, but it does not exist.`);
 }
+emptyDirRecursive(path.join(publicDir, 'assets'));
 copyDirRecursive(mainDistDir, publicDir);
 
 console.log('📝 Copying sub-apps to public/...');

@@ -1,24 +1,46 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
+
     function isAuthenticated() {
       return request.auth != null;
     }
 
+    function isSuperAdmin() {
+      return isAuthenticated() && request.auth.token.isSuperAdmin == true;
+    }
+
+    function isCourseActive(courseId) {
+      return exists(/databases/$(database)/documents/courses/$(courseId)) &&
+        get(/databases/$(database)/documents/courses/$(courseId)).data.status == 'active';
+    }
+
+    function hasCourseAccess(courseId) {
+      return isSuperAdmin() || (
+        isAuthenticated() && (
+          request.auth.token.courseId == courseId ||
+          !('courseId' in request.auth.token)
+        )
+      );
+    }
+
     function isStaff(appId) {
-      return isAuthenticated() && (
-        request.auth.token.role in ['admin', 'instructor', 'assistant', 'inspector'] ||
-        (exists(/databases/$(database)/documents/artifacts/$(appId)/public/data/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/artifacts/$(appId)/public/data/users/$(request.auth.uid)).data.role in ['admin', 'instructor', 'assistant', 'inspector'])
+      return isSuperAdmin() || (
+        hasCourseAccess(appId) && (
+          request.auth.token.role in ['admin', 'instructor', 'assistant', 'inspector'] ||
+          (exists(/databases/$(database)/documents/courses/$(appId)/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/courses/$(appId)/users/$(request.auth.uid)).data.role in ['admin', 'instructor', 'assistant', 'inspector'])
+        )
       );
     }
 
     function isAdmin(appId) {
-      return isAuthenticated() && (
-        request.auth.token.role == 'admin' ||
-        (exists(/databases/$(database)/documents/artifacts/$(appId)/public/data/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/artifacts/$(appId)/public/data/users/$(request.auth.uid)).data.role == 'admin')
+      return isSuperAdmin() || (
+        hasCourseAccess(appId) && (
+          request.auth.token.role == 'admin' ||
+          (exists(/databases/$(database)/documents/courses/$(appId)/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/courses/$(appId)/users/$(request.auth.uid)).data.role == 'admin')
+        )
       );
     }
 
@@ -31,76 +53,77 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Config & Settings: Public read, authenticated writes protected against key tampering
-    match /artifacts/{appId}/public/config {
+    // Approach D Master Blueprints - restricted to Super Admin
+    match /templates/{docId=**} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    // Course Metadata Document: Public read (slug, name, logoUrl, status only); writes via Admin SDK only
+    match /courses/{courseId} {
       allow read: if true;
-      allow write: if isAuthenticated() && (
-        request.auth.token.role == 'admin' ||
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isSiteClosed', 'staffLoginMethod', 'updatedAt'])
-      );
-    }
-    
-    // User Profiles:
-    // - Authenticated read for student login lookup & staff management
-    // - Safe creation with valid roles
-    // - Strict privilege escalation defense on update: cannot escalate role to admin
-    // - Protected deletion: cannot delete admin accounts without admin credentials
-    match /artifacts/{appId}/public/data/users/{userId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() &&
-        request.resource.data.keys().hasAll(['name', 'phone']) &&
-        (!('role' in request.resource.data) || request.resource.data.role in ['student', 'instructor', 'assistant', 'admin', 'inspector']);
-      allow update: if isAuthenticated() && (
-        // Non-role updates (e.g. tags, personal details) are allowed
-        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role'])) ||
-        // Existing admins can maintain their status
-        (resource.data.role == 'admin' && request.resource.data.role in ['student', 'instructor', 'assistant', 'admin', 'inspector']) ||
-        // Changing role between non-admin roles is allowed, but cannot escalate to admin
-        (request.resource.data.role in ['student', 'instructor', 'assistant', 'inspector']) ||
-        // Explicit admin claim
-        (request.auth.token.role == 'admin')
-      );
-      allow delete: if isAuthenticated() && (
-        resource.data.role != 'admin' || request.auth.token.role == 'admin'
-      );
+      allow write: if false;
+
+      // Per-Course Config & Settings
+      match /config/{configDoc} {
+        allow read: if isCourseActive(courseId) || isSuperAdmin();
+        allow write: if hasCourseAccess(courseId) && isCourseActive(courseId) && (
+          isSuperAdmin() ||
+          request.auth.token.role == 'admin' ||
+          (resource != null &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isSiteClosed', 'staffLoginMethod', 'updatedAt']))
+        );
+      }
+
+      // Course User Profiles (Cadets & Staff strictly isolated per course)
+      match /users/{userId} {
+        allow read: if hasCourseAccess(courseId) && (isCourseActive(courseId) || isSuperAdmin());
+        allow create: if hasCourseAccess(courseId) && isCourseActive(courseId) &&
+          request.resource.data.keys().hasAll(['name', 'phone']) &&
+          (!('role' in request.resource.data) || request.resource.data.role in ['student', 'instructor', 'assistant', 'admin', 'inspector']);
+        allow update: if hasCourseAccess(courseId) && isCourseActive(courseId) && (
+          isSuperAdmin() ||
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role'])) ||
+          (resource.data.role == 'admin' && request.resource.data.role in ['student', 'instructor', 'assistant', 'admin', 'inspector']) ||
+          (request.resource.data.role in ['student', 'instructor', 'assistant', 'inspector']) ||
+          (request.auth.token.role == 'admin')
+        );
+        allow delete: if hasCourseAccess(courseId) && isCourseActive(courseId) && (
+          isSuperAdmin() || resource.data.role != 'admin' || request.auth.token.role == 'admin'
+        );
+      }
+
+      // Exams
+      match /exams/{examId} {
+        allow read: if isCourseActive(courseId) || isSuperAdmin();
+        allow write: if hasCourseAccess(courseId) && isCourseActive(courseId);
+      }
+
+      // Grades
+      match /grades/{gradeId} {
+        allow read: if hasCourseAccess(courseId) && (isCourseActive(courseId) || isSuperAdmin());
+        allow write: if hasCourseAccess(courseId) && isCourseActive(courseId);
+      }
+
+      // Attendance
+      match /attendance/{studentId} {
+        allow read: if hasCourseAccess(courseId) && (isCourseActive(courseId) || isSuperAdmin());
+        allow write: if hasCourseAccess(courseId) && isCourseActive(courseId);
+      }
+
+      // Internal Staff Notes
+      match /notes/{studentId} {
+        allow read: if hasCourseAccess(courseId) && (isCourseActive(courseId) || isSuperAdmin());
+        allow write: if hasCourseAccess(courseId) && isCourseActive(courseId);
+      }
+
+      // Events & Meetings
+      match /events/{eventId} {
+        allow read: if isCourseActive(courseId) || isSuperAdmin();
+        allow write: if hasCourseAccess(courseId) && isCourseActive(courseId);
+      }
     }
 
-    // Exams: Readable by all, authenticated updates
-    match /artifacts/{appId}/public/data/exams/{examId} {
-      allow read: if true;
-      allow write: if isAuthenticated();
-    }
-
-    // Grades: Backward-compatible score updates by instructors & reads by students/staff
-    match /artifacts/{appId}/public/data/grades/{gradeId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
-    }
-
-    // Attendance: Attendance recordings by instructors & student history reads
-    match /artifacts/{appId}/public/data/attendance/{studentId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
-    }
-
-    // Internal Staff Notes (student tracking portfolio)
-    match /artifacts/{appId}/public/data/notes/{studentId} {
-      allow read, write: if isAuthenticated();
-    }
-
-    // Events & Meetings: Public schedule read; authenticated updates
-    match /artifacts/{appId}/public/data/events/{eventId} {
-      allow read: if true;
-      allow write: if isAuthenticated();
-    }
-
-    // Bulletin Boards: Publicly viewable announcements; authenticated updates
-    match /artifacts/{appId}/public/data/bulletin_boards/{boardId} {
-      allow read: if true;
-      allow write: if isAuthenticated();
-    }
-
-    // Default deny for everything else (removes open catch-all)
+    // Default deny for everything else
     match /{document=**} {
       allow read, write: if false;
     }

@@ -42,4 +42,8 @@ apps/main/scripts/verify-fixes.mjs
 backups/
 *.backup.json
 
+# Playwright artifacts
+test-results/
+playwright-report/
+
 

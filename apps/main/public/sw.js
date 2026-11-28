@@ -5,7 +5,7 @@ self.addEventListener('message', (event) => {
   }
 });
 
-const CACHE_VERSION = 'hanhaga-v2';
+const CACHE_VERSION = 'hanhaga-v4';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -13,11 +13,10 @@ const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
+  '/logo.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
-  '/icons/apple-touch-icon.png',
-  '/hiking-bg.jpg',
-  '/favicon.ico'
+  '/icons/apple-touch-icon.png'
 ];
 
 // Precache essential application shell on install
@@ -60,22 +59,19 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // 1. Strictly bypass Firebase, Firestore, Google Auth, and backend API endpoints
+  // 1. Never intercept cross-origin requests (Google Fonts, gstatic, Firebase, Google APIs, etc.)
+  //    and bypass same-origin backend/auth paths.
   if (
-    url.hostname.includes('firestore.googleapis.com') ||
-    url.hostname.includes('identitytoolkit.googleapis.com') ||
-    url.hostname.includes('securetoken.googleapis.com') ||
-    url.hostname.includes('firebaseinstallations.googleapis.com') ||
-    url.hostname.includes('firebasestorage.googleapis.com') ||
-    url.hostname.includes('firebase') ||
-    url.hostname.includes('googleapis.com') ||
+    url.origin !== self.location.origin ||
     url.pathname.startsWith('/api/') ||
-    url.pathname.startsWith('/v1/')
+    url.pathname.startsWith('/v1/') ||
+    url.pathname.startsWith('/__/')
   ) {
     return;
   }
 
-  // 2. Navigation requests (HTML SPA shell): Network-first with cache fallback to /index.html
+  // 2. Navigation requests (HTML SPA shell for /, /c/<slug>, /control):
+  // Network-first with cache fallback to /index.html
   if (event.request.mode === 'navigate' || event.request.headers.get('accept')?.includes('text/html')) {
     event.respondWith(
       fetch(event.request)
@@ -88,7 +84,7 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => {
           return caches.match('/index.html').then((cachedIndex) => {
-            return cachedIndex || caches.match(event.request);
+            return cachedIndex || caches.match('/') || caches.match(event.request);
           });
         })
     );
@@ -114,15 +110,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 4. Static images, icons, and fonts: Stale-while-revalidate
+  // 4. Static images and icons: Stale-while-revalidate
   if (
     url.pathname.startsWith('/icons/') ||
     url.pathname.endsWith('.png') ||
     url.pathname.endsWith('.jpg') ||
     url.pathname.endsWith('.svg') ||
-    url.pathname.endsWith('.woff2') ||
-    url.hostname.includes('fonts.gstatic.com') ||
-    url.hostname.includes('fonts.googleapis.com')
+    url.pathname.endsWith('.webp') ||
+    url.pathname.endsWith('.ico')
   ) {
     event.respondWith(
       caches.match(event.request).then((cachedResponse) => {
@@ -134,7 +129,7 @@ self.addEventListener('fetch', (event) => {
             }
             return networkResponse;
           })
-          .catch(() => cachedResponse);
+          .catch(() => cachedResponse || Response.error());
 
         return cachedResponse || fetchPromise;
       })
@@ -153,7 +148,7 @@ self.addEventListener('fetch', (event) => {
         return networkResponse;
       })
       .catch(() => {
-        return caches.match(event.request);
+        return caches.match(event.request).then((res) => res || Response.error());
       })
   );
 });

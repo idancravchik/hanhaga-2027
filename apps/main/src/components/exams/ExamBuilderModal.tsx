@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { X, Plus, Trash2, ClipboardCheck, AlertCircle, CheckCircle2 } from 'lucide-react';
-import { doc, setDoc } from 'firebase/firestore';
-import { db, appId } from '@/config/firebase';
+import { setDoc } from 'firebase/firestore';
+import { db } from '@/config/firebase';
+import { courseItemDocRef } from '@/config/paths';
+import { useCourse } from '@/context/CourseContext';
 import { Exam, ExamCategory } from '@/types/exam';
 import { validateExamWeight } from '@/utils/exams';
 
@@ -12,6 +14,7 @@ interface ExamBuilderModalProps {
 }
 
 export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({ examToEdit, onClose, showToast }) => {
+    const { courseId, isReadOnlyArchive } = useCourse();
     const isEdit = !!examToEdit;
 
     const [title, setTitle] = useState(examToEdit?.title || '');
@@ -51,6 +54,11 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({ examToEdit, 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 
+        if (!courseId || isReadOnlyArchive) {
+            showToast('הקורס במצב ארכיון לקריאה בלבד — לא ניתן לשמור שינויים', 'error');
+            return;
+        }
+
         if (!title.trim()) {
             setError('שם המבחן הוא שדה חובה');
             return;
@@ -75,7 +83,7 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({ examToEdit, 
         };
 
         try {
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'exams', examId), payload, { merge: true });
+            await setDoc(courseItemDocRef(db, courseId, 'exams', examId), payload, { merge: true });
             showToast(isEdit ? 'המבחן עודכן בהצלחה!' : 'המבחן נוצר בהצלחה!');
             setLoading(false);
             onClose();

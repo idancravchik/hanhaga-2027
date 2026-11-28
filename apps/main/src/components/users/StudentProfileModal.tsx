@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { X, Tag, Plus, BookOpen, Award, Calendar, AlertCircle } from 'lucide-react';
-import { doc, setDoc } from 'firebase/firestore';
+import { setDoc } from 'firebase/firestore';
 import { signInAnonymously } from 'firebase/auth';
-import { auth, db, appId } from '@/config/firebase';
+import { auth, db } from '@/config/firebase';
+import { courseItemDocRef } from '@/config/paths';
+import { useCourse } from '@/context/CourseContext';
 import { UserProfile } from '@/types/user';
 import { TAGS_CATALOG, getTagColorClasses, getUserAvatar } from '@/config/constants';
 
@@ -29,6 +31,7 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
     eventsList,
     showToast,
 }) => {
+    const { courseId, isReadOnlyArchive } = useCourse();
     const studentId = student?.id || student?.phone || '';
     const noteData = notes[studentId] || notes[student?.phone || ''] || notes[student?.firestoreId || ''] || {};
     const initialNote = noteData?.content || noteData?.text || '';
@@ -53,9 +56,13 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
 
     const studentAtt = attendance[studentId] || {};
     const isStaff = ['admin', 'instructor', 'assistant', 'inspector'].includes((currentProfile?.role || '').toLowerCase());
+    const canEdit = isStaff && !isReadOnlyArchive;
 
     const handleSavePersonalNote = async () => {
-        if (!studentId) return;
+        if (!studentId || !courseId || isReadOnlyArchive) {
+            if (isReadOnlyArchive) showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
+            return;
+        }
         setIsSavingNote(true);
         try {
             if (!auth.currentUser) {
@@ -68,7 +75,7 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
                 author: authorName,
                 updatedAt: new Date().toISOString(),
             };
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'notes', studentId), payload, { merge: true });
+            await setDoc(courseItemDocRef(db, courseId, 'notes', studentId), payload, { merge: true });
             showToast('נשמר בתיק האישי!');
         } catch (err) {
             console.error('Error saving personal note:', err);
@@ -79,7 +86,7 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
     };
 
     const handleToggleTag = async (tagId: string, detail?: string) => {
-        if (!isStaff) return;
+        if (!canEdit || !courseId) return;
         const currentTags: any[] = tags || [];
         const exists = currentTags.some((t: any) => (typeof t === 'string' ? t === tagId : t.id === tagId));
 
@@ -93,7 +100,7 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
         }
 
         try {
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', studentId), { tags: updatedTags }, { merge: true });
+            await setDoc(courseItemDocRef(db, courseId, 'users', studentId), { tags: updatedTags }, { merge: true });
             setTags(updatedTags);
             setAddingTag(false);
             setSelectedTagId('');
@@ -143,7 +150,7 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
                             <Tag size={18} className="text-[#1a73e8]" />
                             תגיות ומאפיינים
                         </h3>
-                        {isStaff && (
+                        {canEdit && (
                             <button
                                 onClick={() => setAddingTag(!addingTag)}
                                 className="text-[12px] font-medium text-[#1a73e8] bg-[#e8f0fe] hover:bg-[#d2e3fc] px-3 py-1 rounded-full flex items-center gap-1 transition-colors"
@@ -171,7 +178,7 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
                                     >
                                         {label}
                                         {t.detail && <span className="opacity-80">({t.detail})</span>}
-                                        {isStaff && (
+                                        {canEdit && (
                                             <button
                                                 onClick={() => handleToggleTag(tagId)}
                                                 className="hover:opacity-75 mr-1 text-[#5f6368]"
@@ -281,22 +288,25 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
                             כאן מתועדות כל הערות המעקב, נקודות לשימור ולשיפור של החניך לאורך הקורס (שדה תיק אישי יחיד ומשותף).
                         </p>
                         <textarea
-                            className="w-full p-4 border border-[#dadce0] rounded-xl bg-white min-h-[160px] focus:border-[#1a73e8] focus:ring-1 focus:ring-[#1a73e8] outline-none transition-all font-normal text-[#202124] text-right leading-relaxed resize-y text-[14px]"
+                            className="w-full p-4 border border-[#dadce0] rounded-xl bg-white min-h-[160px] focus:border-[#1a73e8] focus:ring-1 focus:ring-[#1a73e8] outline-none transition-all font-normal text-[#202124] text-right leading-relaxed resize-y text-[14px] disabled:bg-[#f8f9fa]"
                             placeholder="כתוב כאן על ההתקדמות, התפקוד והמעקב של החניך..."
                             value={personalNote}
                             onChange={(e) => setPersonalNote(e.target.value)}
+                            readOnly={isReadOnlyArchive}
                         />
-                        <div className="flex justify-end mt-2.5">
-                            <button
-                                type="button"
-                                onClick={handleSavePersonalNote}
-                                disabled={isSavingNote}
-                                className="h-10 px-6 bg-[#1a73e8] hover:bg-[#1967d2] text-white rounded-full text-[13px] font-medium transition-all flex items-center gap-2 disabled:opacity-50"
-                            >
-                                <BookOpen size={16} />
-                                {isSavingNote ? 'שומר...' : 'שמור תיק אישי'}
-                            </button>
-                        </div>
+                        {canEdit && (
+                            <div className="flex justify-end mt-2.5">
+                                <button
+                                    type="button"
+                                    onClick={handleSavePersonalNote}
+                                    disabled={isSavingNote}
+                                    className="h-10 px-6 bg-[#1a73e8] hover:bg-[#1967d2] text-white rounded-full text-[13px] font-medium transition-all flex items-center gap-2 disabled:opacity-50"
+                                >
+                                    <BookOpen size={16} />
+                                    {isSavingNote ? 'שומר...' : 'שמור תיק אישי'}
+                                </button>
+                            </div>
+                        )}
                     </div>
                 )}
 

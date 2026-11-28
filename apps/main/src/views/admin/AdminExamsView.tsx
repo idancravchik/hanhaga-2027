@@ -1,6 +1,7 @@
 import React from 'react';
 import { Plus, Eye, EyeOff, MessageSquare, Edit2, Trash2 } from 'lucide-react';
 import { Exam } from '@/types/exam';
+import { useCourse } from '@/context/CourseContext';
 
 export interface AdminExamsViewProps {
     exams: Exam[];
@@ -21,6 +22,8 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
     onToggleStudentVisibility,
     onToggleVerbalOnly,
 }) => {
+    const { isReadOnlyArchive } = useCourse();
+
     return (
         <div className="space-y-6" dir="rtl">
             <div className="flex items-center justify-between bg-white p-6 rounded-[24px] border border-[#dadce0]">
@@ -28,12 +31,14 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
                     <h3 className="text-[20px] font-medium text-[#202124]">ניהול מבחנים והערכות ({exams.length})</h3>
                     <p className="text-[12px] text-[#5f6368] font-normal">הגדרת מבחנים, משקלים (סכום 100), חשיפה לצוות ולחניכים</p>
                 </div>
-                <button
-                    onClick={onOpenAddExam}
-                    className="h-10 px-6 bg-[#1a73e8] hover:bg-[#1967d2] text-white rounded-full font-medium text-[14px] flex items-center gap-1.5 transition-all shrink-0"
-                >
-                    <Plus size={16} /> צור מבחן חדש
-                </button>
+                {!isReadOnlyArchive && (
+                    <button
+                        onClick={onOpenAddExam}
+                        className="h-10 px-6 bg-[#1a73e8] hover:bg-[#1967d2] text-white rounded-full font-medium text-[14px] flex items-center gap-1.5 transition-all shrink-0"
+                    >
+                        <Plus size={16} /> צור מבחן חדש
+                    </button>
+                )}
             </div>
 
             <div className="bg-white rounded-[24px] overflow-hidden border border-[#dadce0]">
@@ -63,8 +68,9 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                                     <button
+                                        disabled={isReadOnlyArchive}
                                         onClick={() => onToggleExamVisibility(exam)}
-                                        className={`px-3 py-1 rounded-full font-medium text-[12px] transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                                        className={`px-3 py-1 rounded-full font-medium text-[12px] transition-colors flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 ${
                                             exam.isVisible ? 'bg-[#e8f0fe] text-[#1a73e8]' : 'bg-[#f1f3f4] text-[#5f6368] hover:bg-[#e8eaed]'
                                         }`}
                                         title="פתיחת/הסתרת הזנת ציונים לצוות"
@@ -74,8 +80,9 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
                                     </button>
 
                                     <button
+                                        disabled={isReadOnlyArchive}
                                         onClick={() => onToggleStudentVisibility(exam)}
-                                        className={`px-3 py-1 rounded-full font-medium text-[12px] transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                                        className={`px-3 py-1 rounded-full font-medium text-[12px] transition-colors flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 ${
                                             exam.isStudentVisible ? 'bg-[#e8f0fe] text-[#1a73e8]' : 'bg-[#f1f3f4] text-[#5f6368] hover:bg-[#e8eaed]'
                                         }`}
                                         title="חשיפת ציונים לחניכים"
@@ -85,8 +92,9 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
                                     </button>
 
                                     <button
+                                        disabled={isReadOnlyArchive}
                                         onClick={() => onToggleVerbalOnly(exam)}
-                                        className={`px-3 py-1 rounded-full font-medium text-[12px] transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                                        className={`px-3 py-1 rounded-full font-medium text-[12px] transition-colors flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 ${
                                             exam.showVerbalOnly
                                                 ? 'bg-[#f8f9fa] text-[#3c4043] border border-[#dadce0]'
                                                 : 'bg-[#f1f3f4] text-[#5f6368] hover:bg-[#e8eaed]'
@@ -97,20 +105,24 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
                                         {exam.showVerbalOnly ? 'מילולי בלבד' : 'ציון + מילולי'}
                                     </button>
 
-                                    <button
-                                        onClick={() => onEditExam(exam)}
-                                        className="p-2 hover:bg-[#f8f9fa] text-[#5f6368] hover:text-[#202124] rounded-full transition-colors"
-                                        title="ערוך מבחן"
-                                    >
-                                        <Edit2 size={16} />
-                                    </button>
-                                    <button
-                                        onClick={() => onDeleteExam(exam)}
-                                        className="p-2 hover:bg-[#fce8e6] text-[#d93025] rounded-full transition-colors"
-                                        title="מחק מבחן"
-                                    >
-                                        <Trash2 size={16} />
-                                    </button>
+                                    {!isReadOnlyArchive && (
+                                        <>
+                                            <button
+                                                onClick={() => onEditExam(exam)}
+                                                className="p-2 hover:bg-[#f8f9fa] text-[#5f6368] hover:text-[#202124] rounded-full transition-colors"
+                                                title="ערוך מבחן"
+                                            >
+                                                <Edit2 size={16} />
+                                            </button>
+                                            <button
+                                                onClick={() => onDeleteExam(exam)}
+                                                className="p-2 hover:bg-[#fce8e6] text-[#d93025] rounded-full transition-colors"
+                                                title="מחק מבחן"
+                                            >
+                                                <Trash2 size={16} />
+                                            </button>
+                                        </>
+                                    )}
                                 </div>
                             </div>
                         ))

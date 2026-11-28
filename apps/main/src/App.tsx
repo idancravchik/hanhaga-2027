@@ -1,23 +1,36 @@
-import React, { useState, useEffect } from 'react';
-import { collection, onSnapshot, doc, setDoc, deleteDoc, query, where, writeBatch } from 'firebase/firestore';
-import { Loader2 } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { onSnapshot, setDoc, deleteDoc, query, where } from 'firebase/firestore';
+import { signInAnonymously } from 'firebase/auth';
+import { AlertTriangle, ArrowRight, Lock, Loader2, ShieldAlert } from 'lucide-react';
 
 import { Toast } from './components/ui/Toast';
 import { Modal } from './components/ui/Modal';
 import { A2HSPrompt } from './components/A2HSPrompt';
 import { UpdatePromptToast } from './components/ui/UpdatePromptToast';
 import { ProtectedRoute } from './components/ProtectedRoute';
+import { CourseProvider, useCourse } from './context/CourseContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { signInAnonymously } from 'firebase/auth';
-import { db, auth, appId } from './config/firebase';
+import { auth, db } from './config/firebase';
+import { courseColRef, courseConfigDocRef, courseItemDocRef } from './config/paths';
 import { UserProfile, UserRole } from './types/user';
-import { ModalState, ToastState } from './types/ui';
+import { ModalState, ToastState, ToastType } from './types/ui';
 
 const LoginView = React.lazy(() => import('./views/LoginView'));
+const CourseGatewayView = React.lazy(() => import('./views/CourseGatewayView'));
+const ControlPortal = React.lazy(() => import('./views/control/ControlPortal'));
 const AdminView = React.lazy(() => import('./views/AdminView'));
 const InstructorView = React.lazy(() => import('./views/InstructorView'));
 const StudentView = React.lazy(() => import('./views/StudentView'));
-const GameView = React.lazy(() => import('./views/game/GameView'));
+
+const SUPER_ADMIN_PREVIEW_PROFILE: UserProfile = {
+    id: 'super_admin_course_manager',
+    name: 'מנהל מערכת ראשי',
+    fullName: 'מנהל מערכת ראשי',
+    phone: '0000000000',
+    role: 'admin',
+    school: 'מרכז שליטה',
+    tags: [],
+};
 
 const ViewSkeleton: React.FC = () => (
     <div className="flex flex-col items-center justify-center min-h-[60vh] p-6 text-center" dir="rtl" aria-busy="true" aria-live="polite">
@@ -27,228 +40,322 @@ const ViewSkeleton: React.FC = () => (
 );
 
 const AppContent: React.FC = () => {
-    const { user, profile, loading: authLoading, logout } = useAuth();
+    const {
+        routeMode,
+        courseId,
+        currentCourse,
+        loading: courseLoading,
+        error: courseError,
+        isInactiveCourse,
+        isReadOnlyArchive,
+        goToCourse,
+        goToGateway,
+        goToControl,
+    } = useCourse();
+    const { user, profile, isSuperAdmin, loading: authLoading, logout } = useAuth();
 
-    const isGameRoute = () => {
-        if (typeof window === 'undefined') return false;
-        const p = window.location.pathname.toLowerCase();
-        const h = window.location.hash.toLowerCase();
-        const s = window.location.search.toLowerCase();
-        return p === '/game' || p.startsWith('/game/') || h.includes('game') || s.includes('game');
-    };
+    const effectiveProfile: UserProfile | null =
+        profile || (isSuperAdmin && routeMode === 'course' ? SUPER_ADMIN_PREVIEW_PROFILE : null);
 
     const [view, setViewInternal] = useState<string>(() => {
-        if (isGameRoute()) return 'game';
-        return profile ? (profile.role || 'student').toLowerCase() : 'login';
+        return effectiveProfile ? (effectiveProfile.role || 'student').toLowerCase() : 'login';
     });
 
     useEffect(() => {
-        if (view === 'game' || isGameRoute()) return;
-        if (profile) {
-            setViewInternal((profile.role || 'student').toLowerCase());
+        if (routeMode !== 'course') return;
+        if (effectiveProfile) {
+            setViewInternal((effectiveProfile.role || 'student').toLowerCase());
         } else {
             setViewInternal('login');
         }
-    }, [profile, view]);
+    }, [effectiveProfile, routeMode]);
 
-    const setView = (newView: string, push = true) => {
-        if (newView === 'login') {
-            logout();
-        }
-        setViewInternal(newView);
-        if (push) {
-            window.history.pushState({ view: newView }, '', '');
-        }
-    };
+    const setView = useCallback(
+        (newView: string, push = true) => {
+            if (newView === 'login') {
+                if (!profile && isSuperAdmin) {
+                    goToControl();
+                    return;
+                }
+                void logout();
+            }
+            setViewInternal(newView);
+            if (push) {
+                window.history.pushState({ view: newView }, '', '');
+            }
+        },
+        [profile, isSuperAdmin, goToControl, logout]
+    );
 
     const [usersList, setUsersList] = useState<UserProfile[]>([]);
+    const [usersLoaded, setUsersLoaded] = useState(false);
     const [exams, setExams] = useState<any[]>([]);
     const [grades, setGrades] = useState<Record<string, any>>({});
     const [attendance, setAttendance] = useState<Record<string, any>>({});
     const [notes, setNotes] = useState<Record<string, any>>({});
     const [siteSettings, setSiteSettings] = useState<any>(null);
-    const [eventsList, setEventsList] = useState<any>([]);
+    const [eventsList, setEventsList] = useState<any[]>([]);
 
     const [toast, setToast] = useState<ToastState>({ show: false, message: '', type: 'success' });
     const [modal, setModal] = useState<ModalState>({ show: false, title: '', message: '', isConfirm: false });
 
-    const showToast = (message: string, type: 'success' | 'error' = 'success') => {
+    const showToast = useCallback((message: string, type: ToastType = 'success') => {
         setToast({ show: true, message, type });
         setTimeout(() => setToast((prev) => ({ ...prev, show: false })), 3000);
-    };
+    }, []);
 
-    const showAlert = (title: string, message: string) => {
-        setModal({ show: true, title, message, isConfirm: false, onConfirm: () => setModal((m) => ({ ...m, show: false })) });
-    };
-
-    // Public site configuration subscription (needed on LoginView for isSiteClosed & staffLoginMethod)
-    useEffect(() => {
-        if (!user) return;
-        const unsubSettings = onSnapshot(doc(db, 'artifacts', appId, 'public', 'config'), (d) => {
-            if (d.exists()) setSiteSettings(d.data());
+    const showAlert = useCallback((title: string, message: string) => {
+        setModal({
+            show: true,
+            title,
+            message,
+            isConfirm: false,
+            onConfirm: () => setModal((m) => ({ ...m, show: false })),
         });
+    }, []);
+
+    const canAccessCourseData = Boolean(
+        routeMode === 'course' &&
+            !courseLoading &&
+            currentCourse &&
+            courseId &&
+            (!isInactiveCourse || isSuperAdmin)
+    );
+
+    // Clear all course-scoped state when switching courses or leaving a course
+    useEffect(() => {
+        setSiteSettings(null);
+        setUsersList([]);
+        setUsersLoaded(false);
+        setExams([]);
+        setGrades({});
+        setAttendance({});
+        setNotes({});
+        setEventsList([]);
+    }, [courseId, routeMode]);
+
+    // Public course configuration subscription (needed on LoginView for isSiteClosed & staffLoginMethod)
+    useEffect(() => {
+        if (!canAccessCourseData) return;
+        const unsubSettings = onSnapshot(
+            courseConfigDocRef(db, courseId),
+            (d) => {
+                if (d.exists()) {
+                    setSiteSettings(d.data());
+                } else {
+                    setSiteSettings(null);
+                }
+            },
+            (err) => {
+                console.warn('Failed to subscribe to course config:', err);
+            }
+        );
         return () => unsubSettings();
-    }, [user]);
+    }, [canAccessCourseData, courseId]);
 
     // SEC-HIGH-02: Gate authenticated Firestore subscriptions (exams, users, events) until a verified profile is active
     useEffect(() => {
-        if (!user || !profile) {
+        if (!canAccessCourseData || !user || !effectiveProfile) {
             setUsersList([]);
+            setUsersLoaded(false);
             setExams([]);
             setEventsList([]);
             return;
         }
 
-        const unsubExams = onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'exams'), (s) =>
-            setExams(s.docs.map((d) => ({ id: d.id, ...d.data() })))
+        const unsubExams = onSnapshot(
+            courseColRef(db, courseId, 'exams'),
+            (s) => setExams(s.docs.map((d) => ({ id: d.id, ...d.data() }))),
+            (err) => console.warn('Exams subscription error:', err)
         );
 
         // SEC-02: Isolate user list to staff only. Students never receive the full roster.
         let unsubUsers = () => {};
-        if (profile.role !== 'student') {
-            unsubUsers = onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'users'), (s) =>
-                setUsersList(s.docs.map((d) => ({ id: d.id, phone: d.id, firestoreId: d.id, ...d.data() } as unknown as UserProfile)))
-            );
-        } else if (profile.role === 'student' && profile.id) {
-            unsubUsers = onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'users', profile.id), (d) => {
-                if (d.exists()) {
-                    setUsersList([{ id: d.id, phone: d.id, firestoreId: d.id, ...d.data() } as unknown as UserProfile]);
+        if (effectiveProfile.role !== 'student') {
+            unsubUsers = onSnapshot(
+                courseColRef(db, courseId, 'users'),
+                (s) => {
+                    setUsersList(
+                        s.docs.map(
+                            (d) => ({ id: d.id, phone: d.id, firestoreId: d.id, ...d.data() } as unknown as UserProfile)
+                        )
+                    );
+                    setUsersLoaded(true);
+                },
+                (err) => {
+                    console.warn('Users subscription error:', err);
+                    setUsersLoaded(true);
+                    if ((err as { code?: string })?.code === 'permission-denied') {
+                        showToast('אין הרשאה לטעון את נתוני הקורס — אנא התחבר מחדש', 'error');
+                    }
                 }
-            });
+            );
+        } else if (effectiveProfile.role === 'student' && effectiveProfile.id) {
+            unsubUsers = onSnapshot(
+                courseItemDocRef(db, courseId, 'users', effectiveProfile.id),
+                (d) => {
+                    if (d.exists()) {
+                        setUsersList([
+                            { id: d.id, phone: d.id, firestoreId: d.id, ...d.data() } as unknown as UserProfile,
+                        ]);
+                    }
+                    setUsersLoaded(true);
+                },
+                (err) => {
+                    console.warn('Student user subscription error:', err);
+                    setUsersLoaded(true);
+                    if ((err as { code?: string })?.code === 'permission-denied') {
+                        showToast('אין הרשאה לטעון את נתוני הקורס — אנא התחבר מחדש', 'error');
+                    }
+                }
+            );
+        } else {
+            setUsersLoaded(true);
         }
 
-        const unsubEvents = onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'events'), async (s) => {
-            const docs = s.docs.map((d) => ({ id: d.id, ...d.data() }));
-            setEventsList(docs);
+        const unsubEvents = onSnapshot(
+            courseColRef(db, courseId, 'events'),
+            (s) => {
+                const docs = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+                setEventsList(docs);
+            },
+            (err) => console.warn('Events subscription error:', err)
+        );
 
-            // Only allow staff/admin sessions to seed initial default events
-            if (s.empty && profile.role !== 'student') {
-                const defaultMeetings = [1, 2, 3, 4, 'פסח', 5, 6, 'קורס קיץ'];
-                const now = new Date();
-                const batch = writeBatch(db);
-                defaultMeetings.forEach((m, idx) => {
-                    const id = m.toString();
-                    const dateStr = new Date(now.getTime() - (defaultMeetings.length - idx) * 24 * 60 * 60 * 1000).toISOString().split('T')[0] + 'T17:00';
-                    const eventRef = doc(db, 'artifacts', appId, 'public', 'data', 'events', id);
-                    batch.set(eventRef, {
-                        title: typeof m === 'number' ? `מפגש הכנה ${m}` : m,
-                        type: 'מפגש',
-                        date: dateStr,
-                        location: 'בית ספר המארח',
-                    });
-                });
-                try {
-                    await batch.commit();
-                } catch (err) {
-                    console.error('Failed to seed default meetings:', err);
-                }
-            }
-        });
         return () => {
             unsubExams();
             unsubUsers();
             unsubEvents();
         };
-    }, [user, profile]);
+    }, [canAccessCourseData, courseId, user, effectiveProfile, showToast]);
 
-    // Auto-persist admin profile to Firestore if not already present
+    // Auto-persist real admin profile to Firestore if not already present (never for super_admin preview or read-only archive)
     useEffect(() => {
+        if (!usersLoaded) return;
+        if (!canAccessCourseData || isReadOnlyArchive || isSuperAdmin) return;
         if (!user || !profile || profile.role !== 'admin' || !profile.phone) return;
         const phone = profile.phone;
         const adminName = (profile.name || profile.fullName || '').trim();
         if (!adminName) return;
         const exists = usersList.some((u) => u.phone === phone || u.id === phone);
         if (!exists) {
-            const userRef = doc(db, 'artifacts', appId, 'public', 'data', 'users', phone);
-            setDoc(userRef, {
-                id: phone,
-                name: adminName,
-                fullName: adminName,
-                phone: phone,
-                role: 'admin',
-                school: profile.school || 'מנהלה',
-                tags: profile.tags || [],
-                createdAt: new Date().toISOString()
-            }, { merge: true }).catch((err) => {
+            const userRef = courseItemDocRef(db, courseId, 'users', phone);
+            setDoc(
+                userRef,
+                {
+                    id: phone,
+                    name: adminName,
+                    fullName: adminName,
+                    phone: phone,
+                    role: 'admin',
+                    school: profile.school || 'מנהלה',
+                    tags: profile.tags || [],
+                    createdAt: new Date().toISOString(),
+                },
+                { merge: true }
+            ).catch((err) => {
                 console.warn('Syncing admin user to Firestore:', err);
             });
         }
-    }, [user, profile, usersList]);
+    }, [usersLoaded, canAccessCourseData, isReadOnlyArchive, isSuperAdmin, courseId, user, profile, usersList]);
 
     // Scoped Data Fetching for Student vs Staff
     useEffect(() => {
-        if (!user || !profile) {
-            setTimeout(() => {
-                setGrades({});
-                setAttendance({});
-                setNotes({});
-            }, 0);
+        if (!canAccessCourseData || !user || !effectiveProfile) {
+            setGrades({});
+            setAttendance({});
+            setNotes({});
             return;
         }
 
-        if (profile.role === 'student') {
+        if (effectiveProfile.role === 'student') {
+            const studentId = effectiveProfile.id || '';
             const unsubGrades = onSnapshot(
-                query(collection(db, 'artifacts', appId, 'public', 'data', 'grades'), where('studentId', '==', profile.id)),
+                query(courseColRef(db, courseId, 'grades'), where('studentId', '==', studentId)),
                 (s) => {
                     const m: Record<string, any> = {};
                     s.docs.forEach((d) => (m[d.id] = { id: d.id, ...d.data() }));
                     setGrades(m);
-                }
+                },
+                (err) => console.warn('Grades subscription error:', err)
             );
             const unsubNotes = onSnapshot(
-                query(collection(db, 'artifacts', appId, 'public', 'data', 'notes'), where('studentId', '==', profile.id)),
+                query(courseColRef(db, courseId, 'notes'), where('studentId', '==', studentId)),
                 (s) => {
                     const m: Record<string, any> = {};
                     s.docs.forEach((d) => (m[d.id] = { id: d.id, ...d.data() }));
                     setNotes(m);
-                }
+                },
+                (err) => console.warn('Notes subscription error:', err)
             );
-            const unsubAtt = onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'attendance', profile.id || ''), (d) => {
-                const m: Record<string, any> = {};
-                if (d.exists()) m[d.id] = { id: d.id, ...d.data() };
-                setAttendance(m);
-            });
+            const unsubAtt = onSnapshot(
+                courseItemDocRef(db, courseId, 'attendance', studentId),
+                (d) => {
+                    const m: Record<string, any> = {};
+                    if (d.exists()) m[d.id] = { id: d.id, ...d.data() };
+                    setAttendance(m);
+                },
+                (err) => console.warn('Attendance subscription error:', err)
+            );
             return () => {
                 unsubGrades();
                 unsubNotes();
                 unsubAtt();
             };
         } else {
-            // Staff global sync
-            const unsubGrades = onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'grades'), (s) => {
-                const m: Record<string, any> = {};
-                s.docs.forEach((d) => (m[d.id] = { id: d.id, ...d.data() }));
-                setGrades(m);
-            });
-            const unsubAtt = onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'attendance'), (s) => {
-                const m: Record<string, any> = {};
-                s.docs.forEach((d) => (m[d.id] = { id: d.id, ...d.data() }));
-                setAttendance(m);
-            });
-            const unsubNotes = onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'notes'), (s) => {
-                const m: Record<string, any> = {};
-                s.docs.forEach((d) => (m[d.id] = { id: d.id, ...d.data() }));
-                setNotes(m);
-            });
+            // Staff global sync within the active course
+            const unsubGrades = onSnapshot(
+                courseColRef(db, courseId, 'grades'),
+                (s) => {
+                    const m: Record<string, any> = {};
+                    s.docs.forEach((d) => (m[d.id] = { id: d.id, ...d.data() }));
+                    setGrades(m);
+                },
+                (err) => console.warn('Grades subscription error:', err)
+            );
+            const unsubAtt = onSnapshot(
+                courseColRef(db, courseId, 'attendance'),
+                (s) => {
+                    const m: Record<string, any> = {};
+                    s.docs.forEach((d) => (m[d.id] = { id: d.id, ...d.data() }));
+                    setAttendance(m);
+                },
+                (err) => console.warn('Attendance subscription error:', err)
+            );
+            const unsubNotes = onSnapshot(
+                courseColRef(db, courseId, 'notes'),
+                (s) => {
+                    const m: Record<string, any> = {};
+                    s.docs.forEach((d) => (m[d.id] = { id: d.id, ...d.data() }));
+                    setNotes(m);
+                },
+                (err) => console.warn('Notes subscription error:', err)
+            );
             return () => {
                 unsubGrades();
                 unsubAtt();
                 unsubNotes();
             };
         }
-    }, [user, profile]);
+    }, [canAccessCourseData, courseId, user, effectiveProfile]);
 
-    // Check Site Closed status (strictly role-based, no hardcoded name bypass)
+    // Check Site Closed status (strictly role-based, no hardcoded name bypass; never kicks super_admin)
     useEffect(() => {
-        if (siteSettings?.isSiteClosed && profile && profile.role !== 'admin') {
+        if (
+            canAccessCourseData &&
+            siteSettings?.isSiteClosed &&
+            effectiveProfile &&
+            effectiveProfile.role !== 'admin' &&
+            !isSuperAdmin
+        ) {
             setTimeout(() => {
-                logout();
+                void logout();
                 showAlert('המערכת סגורה', 'הי! האתר סגור כרגע לכניסה, ניפגש בהמשך!');
             }, 0);
         }
-    }, [siteSettings?.isSiteClosed, profile]);
+    }, [canAccessCourseData, siteSettings?.isSiteClosed, effectiveProfile, isSuperAdmin, logout, showAlert]);
 
-    // Handle Browser Back / Forward
+    // Handle Browser Back / Forward for subviews within a course
     useEffect(() => {
         const handlePopState = (event: PopStateEvent) => {
             if (event.state && event.state.view) {
@@ -260,18 +367,20 @@ const AppContent: React.FC = () => {
     }, []);
 
     const deleteUser = async (userId: string) => {
-        if (!userId) {
-            showToast('מזהה משתמש לא תקין', 'error');
+        if (isReadOnlyArchive) {
+            showToast('הקורס במצב ארכיון לקריאה בלבד — לא ניתן למחוק משתמשים', 'error');
+            return;
+        }
+        if (!courseId || !userId) {
+            showToast('מזהה משתמש או קורס לא תקין', 'error');
             return;
         }
 
         try {
-            // Ensure auth is active before writing to Firestore
             if (!auth.currentUser) {
                 await signInAnonymously(auth);
             }
-            await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', userId));
-            // Optimistically filter out from local state immediately
+            await deleteDoc(courseItemDocRef(db, courseId, 'users', userId));
             setUsersList((prev) => prev.filter((u) => u.id !== userId && u.phone !== userId));
             showToast('המשתמש נמחק בהצלחה');
         } catch (err: any) {
@@ -280,22 +389,115 @@ const AppContent: React.FC = () => {
         }
     };
 
-    if (view === 'game' || isGameRoute()) {
+    // 1. Super-Admin Control Portal (/control)
+    if (routeMode === 'control') {
         return (
-            <React.Suspense fallback={<ViewSkeleton />}>
-                <GameView />
-            </React.Suspense>
-        );
-    }
-
-    if (authLoading) {
-        return (
-            <div className="flex items-center justify-center min-h-screen bg-[#f8f9fa]">
-                <Loader2 className="animate-spin text-[#1a73e8]" size={40} />
+            <div className="min-h-screen bg-transparent font-sans text-[#202124]">
+                <a
+                    href="#main-content"
+                    className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:right-3 focus:z-100 focus:px-4 focus:py-2.5 focus:bg-[#1a73e8] focus:text-white focus:font-medium focus:text-[14px] focus:rounded-lg focus:shadow-lg focus:outline-hidden focus:ring-2 focus:ring-white"
+                >
+                    דלג לתוכן המרכזי
+                </a>
+                <Toast toast={toast} />
+                <Modal modal={modal} setModal={setModal} />
+                <main id="main-content" tabIndex={-1} className="outline-hidden">
+                    <React.Suspense fallback={<ViewSkeleton />}>
+                        <ControlPortal showToast={showToast} onEnterCourse={(slug) => goToCourse(slug)} />
+                    </React.Suspense>
+                </main>
             </div>
         );
     }
 
+    // 3. Root Course Selector Gateway (/)
+    if (routeMode === 'gateway') {
+        return (
+            <div className="min-h-screen bg-transparent font-sans text-[#202124]">
+                <a
+                    href="#main-content"
+                    className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:right-3 focus:z-100 focus:px-4 focus:py-2.5 focus:bg-[#1a73e8] focus:text-white focus:font-medium focus:text-[14px] focus:rounded-lg focus:shadow-lg focus:outline-hidden focus:ring-2 focus:ring-white"
+                >
+                    דלג לתוכן המרכזי
+                </a>
+                <Toast toast={toast} />
+                <Modal modal={modal} setModal={setModal} />
+                <A2HSPrompt />
+                <UpdatePromptToast />
+                <main id="main-content" tabIndex={-1} className="outline-hidden">
+                    <React.Suspense fallback={<ViewSkeleton />}>
+                        <CourseGatewayView />
+                    </React.Suspense>
+                </main>
+            </div>
+        );
+    }
+
+    // 4. Course Route (/c/:slug) Loading State
+    if (courseLoading || authLoading) {
+        return (
+            <div className="flex flex-col items-center justify-center min-h-screen bg-[#f8f9fa]" dir="rtl">
+                <Loader2 className="animate-spin text-[#1a73e8] mb-3" size={40} />
+                <p className="text-[14px] text-[#5f6368] font-medium">טוען נתוני קורס...</p>
+            </div>
+        );
+    }
+
+    // 5. Course Not Found / Error State (zero Firestore subscriptions)
+    if (courseError || !currentCourse) {
+        return (
+            <div className="flex flex-col items-center justify-center min-h-screen p-4 bg-transparent" dir="rtl">
+                <main id="main-content" tabIndex={-1} className="w-full max-w-md outline-hidden">
+                    <div className="bg-white p-6 sm:p-8 rounded-[24px] border border-[#dadce0] text-center shadow-sm space-y-4">
+                        <div className="w-14 h-14 mx-auto rounded-full bg-[#fce8e6] text-[#d93025] flex items-center justify-center">
+                            <ShieldAlert size={28} aria-hidden="true" />
+                        </div>
+                        <h1 className="text-[22px] font-medium text-[#202124]">הקורס לא נמצא</h1>
+                        <p className="text-[14px] text-[#5f6368]">
+                            {courseError || 'הכתובת שהוזנה אינה משויכת לקורס פעיל במערכת.'}
+                        </p>
+                        <button
+                            type="button"
+                            onClick={goToGateway}
+                            className="inline-flex items-center justify-center gap-2 h-10 px-6 bg-[#1a73e8] hover:bg-[#1967d2] text-white rounded-full font-medium text-[14px] transition-colors cursor-pointer"
+                        >
+                            <ArrowRight size={16} aria-hidden="true" />
+                            <span>חזרה לבחירת קורס</span>
+                        </button>
+                    </div>
+                </main>
+            </div>
+        );
+    }
+
+    // 6. Inactive Course Locked Screen for non-super-admins (zero Firestore subscriptions or leaks)
+    if (isInactiveCourse && !isSuperAdmin) {
+        return (
+            <div className="flex flex-col items-center justify-center min-h-screen p-4 bg-transparent" dir="rtl">
+                <main id="main-content" tabIndex={-1} className="w-full max-w-md outline-hidden">
+                    <div className="bg-white p-6 sm:p-8 rounded-[24px] border border-[#dadce0] text-center shadow-sm space-y-4">
+                        <div className="w-14 h-14 mx-auto rounded-full bg-[#fef7e0] text-[#b06000] border border-[#feefc3] flex items-center justify-center">
+                            <Lock size={26} aria-hidden="true" />
+                        </div>
+                        <h1 className="text-[22px] font-medium text-[#202124]">קורס זה אינו פעיל כרגע</h1>
+                        <p className="text-[14px] text-[#5f6368] leading-relaxed">
+                            הגישה לקורס זה הושבתה או הועברה לארכיון. לפרטים נוספים ניתן לפנות לצוות ההנהלה.
+                        </p>
+                        <button
+                            type="button"
+                            onClick={goToGateway}
+                            className="inline-flex items-center justify-center gap-2 h-10 px-6 bg-[#1a73e8] hover:bg-[#1967d2] text-white rounded-full font-medium text-[14px] transition-colors cursor-pointer"
+                        >
+                            <ArrowRight size={16} aria-hidden="true" />
+                            <span>חזרה לבחירת קורס</span>
+                        </button>
+                    </div>
+                </main>
+            </div>
+        );
+    }
+
+    // 7. Active Course Portal (or Super-Admin Archive Preview)
     return (
         <div className="min-h-screen bg-transparent font-sans text-[#202124]">
             {/* A11Y-01: Accessible Skip to Content Link */}
@@ -306,6 +508,28 @@ const AppContent: React.FC = () => {
                 דלג לתוכן המרכזי
             </a>
 
+            {isReadOnlyArchive && isSuperAdmin && (
+                <div
+                    role="status"
+                    dir="rtl"
+                    className="bg-amber-50 border-b border-amber-300 text-amber-900 px-4 py-2.5 text-[13px] font-medium flex flex-wrap items-center justify-between gap-2 sticky top-0 z-40"
+                >
+                    <div className="flex items-center gap-2">
+                        <AlertTriangle size={16} className="text-amber-700 shrink-0" aria-hidden="true" />
+                        <span>
+                            מצב צפייה בארכיון (קריאה בלבד) • הקורס &quot;{currentCourse.name}&quot; אינו פעיל — שינויים ועריכות חסומים.
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={goToControl}
+                        className="px-3 py-1 rounded-full bg-amber-900/10 hover:bg-amber-900/20 text-amber-950 text-[12px] font-medium transition-colors cursor-pointer"
+                    >
+                        חזרה למרכז השליטה
+                    </button>
+                </div>
+            )}
+
             <Toast toast={toast} />
             <Modal modal={modal} setModal={setModal} />
             <A2HSPrompt />
@@ -313,13 +537,15 @@ const AppContent: React.FC = () => {
 
             <main id="main-content" tabIndex={-1} className="outline-hidden">
                 <React.Suspense fallback={<ViewSkeleton />}>
-                    {!profile || view === 'login' ? (
+                    {!effectiveProfile || view === 'login' ? (
                         <LoginView
                             usersList={usersList}
                             siteSettings={siteSettings}
                             showToast={showToast}
                             onLoginSuccess={() => {
-                                const targetView = profile ? (profile.role || 'student').toLowerCase() : 'student';
+                                const targetView = effectiveProfile
+                                    ? (effectiveProfile.role || 'student').toLowerCase()
+                                    : 'student';
                                 setView(targetView);
                             }}
                         />
@@ -328,7 +554,7 @@ const AppContent: React.FC = () => {
                             {view === 'student' && (
                                 <ProtectedRoute allowedRoles={['student', 'instructor', 'assistant', 'admin', 'inspector'] as UserRole[]}>
                                     <StudentView
-                                        profile={profile}
+                                        profile={effectiveProfile}
                                         exams={exams}
                                         grades={grades}
                                         attendance={attendance}
@@ -341,7 +567,7 @@ const AppContent: React.FC = () => {
                             {(view === 'instructor' || view === 'assistant') && (
                                 <ProtectedRoute allowedRoles={['instructor', 'assistant', 'admin', 'inspector'] as UserRole[]}>
                                     <InstructorView
-                                        profile={profile}
+                                        profile={effectiveProfile}
                                         usersList={usersList}
                                         exams={exams}
                                         grades={grades}
@@ -357,7 +583,7 @@ const AppContent: React.FC = () => {
                             {(view === 'admin' || view === 'inspector') && (
                                 <ProtectedRoute allowedRoles={['admin', 'inspector'] as UserRole[]}>
                                     <AdminView
-                                        profile={profile}
+                                        profile={effectiveProfile}
                                         usersList={usersList}
                                         exams={exams}
                                         grades={grades}
@@ -369,6 +595,7 @@ const AppContent: React.FC = () => {
                                         showToast={showToast}
                                         showAlert={showAlert}
                                         siteSettings={siteSettings}
+                                        usersLoading={!usersLoaded}
                                     />
                                 </ProtectedRoute>
                             )}
@@ -382,8 +609,10 @@ const AppContent: React.FC = () => {
 
 export default function App() {
     return (
-        <AuthProvider>
-            <AppContent />
-        </AuthProvider>
+        <CourseProvider>
+            <AuthProvider>
+                <AppContent />
+            </AuthProvider>
+        </CourseProvider>
     );
 }

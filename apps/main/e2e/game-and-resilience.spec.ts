@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('Black-Box E2E: Resilience, Static Assets & Field Game Accessibility', () => {
+test.describe('Black-Box E2E: Resilience & Static Assets', () => {
     test('RES-01: Critical Static Assets & PWA Metadata Accessibility', async ({ request }) => {
         // PWA Manifest
         const manifestRes = await request.get('/manifest.webmanifest');
@@ -18,8 +18,8 @@ test.describe('Black-Box E2E: Resilience, Static Assets & Field Game Accessibili
     });
 
     test('RES-02: React ErrorBoundary Trapping & Recovery Action', async ({ page }) => {
-        await page.goto('/');
-        await expect(page.getByRole('heading', { name: 'מערכת הנהגה' })).toBeVisible();
+        await page.goto('/c/hashlama-2026');
+        await expect(page.getByRole('heading', { name: 'השלמה 2026' })).toBeVisible({ timeout: 15000 });
 
         // Simulate an unexpected frontend runtime error inside a React lifecycle or event
         await page.evaluate(() => {
@@ -30,16 +30,5 @@ test.describe('Black-Box E2E: Resilience, Static Assets & Field Game Accessibili
 
         // The app shell must remain stable without crashing to an unstyled blank page
         await expect(page.locator('body')).toBeVisible();
-    });
-
-    test('RES-03: Field Game Route Unlocks Body Scroll and Touch Actions', async ({ page }) => {
-        await page.goto('/');
-
-        // Verify body does not have destructive overflow: hidden or locked touchAction
-        const bodyOverflow = await page.evaluate(() => document.body.style.overflow);
-        const bodyTouch = await page.evaluate(() => document.body.style.touchAction);
-
-        expect(bodyOverflow).not.toBe('hidden');
-        expect(bodyTouch).not.toBe('none');
     });
 });

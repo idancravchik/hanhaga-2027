@@ -6,8 +6,6 @@ Allow: /$
 Disallow: /forms/
 Disallow: /manage/
 Disallow: /mashabim/
-Disallow: /game
-Disallow: /game/
 Disallow: /api/
 Disallow: /*?*
 
@@ -16,8 +14,6 @@ Allow: /$
 Disallow: /forms/
 Disallow: /manage/
 Disallow: /mashabim/
-Disallow: /game
-Disallow: /game/
 Disallow: /api/
 Disallow: /*?*
 
@@ -26,9 +22,7 @@ Allow: /$
 Disallow: /forms/
 Disallow: /manage/
 Disallow: /mashabim/
-Disallow: /game
-Disallow: /game/
 Disallow: /api/
 Disallow: /*?*
 
-Sitemap: https://hanhaga-2027.web.app/sitemap.xml
+Sitemap: https://course-hanhaga.web.app/sitemap.xml

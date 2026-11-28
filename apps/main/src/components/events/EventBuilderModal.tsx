@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { X, Calendar, MapPin, FileText, Check } from 'lucide-react';
-import { doc, setDoc } from 'firebase/firestore';
-import { db, appId } from '@/config/firebase';
+import { setDoc } from 'firebase/firestore';
+import { db } from '@/config/firebase';
+import { courseItemDocRef } from '@/config/paths';
+import { useCourse } from '@/context/CourseContext';
 import { CourseEvent, EventType } from '@/types/event';
 
 interface EventBuilderModalProps {
@@ -13,6 +15,7 @@ interface EventBuilderModalProps {
 const EVENT_TYPES: EventType[] = ['מפגש', 'מסע', 'יום היערכות', 'יום חשיפה', 'אחר'];
 
 export const EventBuilderModal: React.FC<EventBuilderModalProps> = ({ eventToEdit, onClose, showToast }) => {
+    const { courseId, isReadOnlyArchive } = useCourse();
     const isEdit = !!eventToEdit;
 
     const [title, setTitle] = useState(eventToEdit?.title || '');
@@ -25,6 +28,11 @@ export const EventBuilderModal: React.FC<EventBuilderModalProps> = ({ eventToEdi
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+
+        if (!courseId || isReadOnlyArchive) {
+            showToast('הקורס במצב ארכיון לקריאה בלבד — לא ניתן לשמור שינויים', 'error');
+            return;
+        }
 
         if (!title.trim()) {
             showToast('כותרת האירוע היא שדה חובה', 'error');
@@ -44,7 +52,7 @@ export const EventBuilderModal: React.FC<EventBuilderModalProps> = ({ eventToEdi
         };
 
         try {
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'events', eventId), payload, { merge: true });
+            await setDoc(courseItemDocRef(db, courseId, 'events', eventId), payload, { merge: true });
             showToast(isEdit ? 'האירוע עודכן בהצלחה!' : 'האירוע נוצר בהצלחה!');
             setLoading(false);
             onClose();

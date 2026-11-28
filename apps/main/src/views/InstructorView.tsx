@@ -1,11 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { ChevronLeft, Search, Calendar, UserCircle, BookOpen, AlertCircle, ChevronDown, ChevronUp, Eye, Users, CalendarCheck } from 'lucide-react';
-import { LOGO_URL, getUserAvatar, TAGS_CATALOG, getTagColorClasses } from '../config/constants';
-import { doc, setDoc } from 'firebase/firestore';
+import { getUserAvatar, TAGS_CATALOG, getTagColorClasses } from '../config/constants';
+import { setDoc } from 'firebase/firestore';
 import { signInAnonymously } from 'firebase/auth';
-import { db, auth, appId } from '../config/firebase';
+import { db, auth } from '../config/firebase';
+import { courseItemDocRef } from '../config/paths';
+import { useCourse } from '../context/CourseContext';
 import { MobileBottomNav } from '../components/navigation/MobileBottomNav';
-import { BulletinBoardBanner } from '../components/bulletin/BulletinBoardBanner';
 import { UserProfile, UserTag } from '../types/user';
 import { Exam, GradeRecord } from '../types/exam';
 import { CourseEvent, AttendanceMap } from '../types/event';
@@ -38,6 +39,10 @@ export default function InstructorView({
     showToast,
     isMixedAssessment = false
 }: InstructorViewProps) {
+    const { courseId, currentCourse, isReadOnlyArchive } = useCourse();
+    const courseName = currentCourse?.name || 'קורס הנהגה';
+    const courseLogo = currentCourse?.logoUrl || '/logo.png';
+
     const [instructorSubView, setInstructorSubViewInternal] = useState<'students' | 'meetings'>('students');
     const [selectedExam, setSelectedExamInternal] = useState<Exam | null>(null);
     const [selectedStudent, setSelectedStudentInternal] = useState<(UserProfile & { isNoteMode?: boolean }) | null>(null);
@@ -108,6 +113,10 @@ export default function InstructorView({
     }, [eventsList]);
 
     const handleUpdateGrade = async () => {
+        if (isReadOnlyArchive || !courseId) {
+            showToast('הקורס במצב ארכיון לקריאה בלבד — לא ניתן לעדכן ציון', 'error');
+            return;
+        }
         if (!selectedStudent || !selectedExam) return;
         const studentId = selectedStudent.id || selectedStudent.phone || selectedStudent.firestoreId;
         if (!studentId) return;
@@ -134,7 +143,7 @@ export default function InstructorView({
             if (!auth.currentUser) {
                 await signInAnonymously(auth);
             }
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'grades', key), payload, { merge: true });
+            await setDoc(courseItemDocRef(db, courseId, 'grades', key), payload, { merge: true });
             showToast("עודכן בענן!");
             setSelectedStudent(null);
         } catch (err) {
@@ -144,13 +153,17 @@ export default function InstructorView({
     };
 
     const handleSaveNote = async () => {
+        if (isReadOnlyArchive || !courseId) {
+            showToast('הקורס במצב ארכיון לקריאה בלבד — לא ניתן לשמור הערה', 'error');
+            return;
+        }
         if (!selectedStudent?.id) return;
         const payload = { studentId: selectedStudent.id, content: comment, updatedAt: new Date().toISOString() };
         try {
             if (!auth.currentUser) {
                 await signInAnonymously(auth);
             }
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'notes', selectedStudent.id), payload, { merge: true });
+            await setDoc(courseItemDocRef(db, courseId, 'notes', selectedStudent.id), payload, { merge: true });
             showToast("נשמר בתיק האישי!");
             setSelectedStudent(null);
         } catch (err) {
@@ -187,10 +200,15 @@ export default function InstructorView({
                                 placeholder="כתוב כאן על ההתקדמות של החניך..."
                                 value={comment}
                                 onChange={(e) => setComment(e.target.value)}
+                                readOnly={isReadOnlyArchive}
                             />
-                            <button onClick={handleSaveNote} className="w-full h-10 bg-[#1a73e8] hover:bg-[#1967d2] text-white font-medium rounded-full transition-all text-[14px] flex items-center justify-center gap-2 mt-4">
+                            <button
+                                onClick={handleSaveNote}
+                                disabled={isReadOnlyArchive}
+                                className="w-full h-10 bg-[#1a73e8] hover:bg-[#1967d2] text-white font-medium rounded-full transition-all text-[14px] flex items-center justify-center gap-2 mt-4 disabled:opacity-50"
+                            >
                                 <BookOpen size={16} />
-                                שמור תיק אישי
+                                {isReadOnlyArchive ? 'מצב ארכיון (קריאה בלבד)' : 'שמור תיק אישי'}
                             </button>
                         </div>
                     ) : selectedExam ? (
@@ -209,9 +227,11 @@ export default function InstructorView({
                                                 type="number"
                                                 min="0"
                                                 max={maxVal}
+                                                readOnly={isReadOnlyArchive}
                                                 className="w-full h-11 px-3 border border-[#dadce0] rounded text-[16px] bg-white font-medium focus:border-[#1a73e8] focus:ring-1 focus:ring-[#1a73e8] outline-none transition-all tabular-nums text-center text-[#202124]"
                                                 value={scores[cat.name] !== undefined ? scores[cat.name] : ''}
                                                 onChange={(e) => {
+                                                    if (isReadOnlyArchive) return;
                                                     const rawVal = e.target.value;
                                                     if (rawVal === '') {
                                                         const updated = { ...scores };
@@ -229,9 +249,21 @@ export default function InstructorView({
                                 })}
                                 <div className="space-y-1.5">
                                     <label className="block font-medium text-[#3c4043] text-[14px] mr-1">הערכה מילולית</label>
-                                    <textarea className="w-full p-3 border border-[#dadce0] rounded bg-white h-28 focus:border-[#1a73e8] focus:ring-1 focus:ring-[#1a73e8] outline-none transition-all font-normal text-[#202124] text-right text-[14px]" placeholder="דגשים ושיפורים..." value={comment} onChange={(e) => setComment(e.target.value)} />
+                                    <textarea
+                                        className="w-full p-3 border border-[#dadce0] rounded bg-white h-28 focus:border-[#1a73e8] focus:ring-1 focus:ring-[#1a73e8] outline-none transition-all font-normal text-[#202124] text-right text-[14px]"
+                                        placeholder="דגשים ושיפורים..."
+                                        value={comment}
+                                        onChange={(e) => setComment(e.target.value)}
+                                        readOnly={isReadOnlyArchive}
+                                    />
                                 </div>
-                                <button onClick={handleUpdateGrade} className="w-full h-10 bg-[#1a73e8] hover:bg-[#1967d2] text-white font-medium rounded-full transition-all text-[14px]">עדכן נתונים</button>
+                                <button
+                                    onClick={handleUpdateGrade}
+                                    disabled={isReadOnlyArchive}
+                                    className="w-full h-10 bg-[#1a73e8] hover:bg-[#1967d2] text-white font-medium rounded-full transition-all text-[14px] disabled:opacity-50"
+                                >
+                                    {isReadOnlyArchive ? 'מצב ארכיון (קריאה בלבד)' : 'עדכן נתונים'}
+                                </button>
                             </div>
                         </>
                     ) : null}
@@ -262,18 +294,18 @@ export default function InstructorView({
         <div className="p-3 sm:p-6 lg:p-8 max-w-[1600px] mx-auto w-full font-sans pb-20 text-right text-[#202124]" dir="rtl">
             <header className="flex justify-between items-center bg-white p-4 sm:p-6 rounded-[24px] border border-[#dadce0] mb-4 sm:mb-6">
                 <div className="flex items-center gap-3">
-                    <img src={LOGO_URL} className="w-9 h-9 sm:w-10 sm:h-10 object-contain" alt="Logo" />
+                    <img src={courseLogo} className="w-9 h-9 sm:w-10 sm:h-10 object-contain rounded-lg" alt={courseName} />
                     <div className="w-px h-6 bg-[#dadce0]" />
                     <img src={getUserAvatar(profile?.role || 'instructor')} alt={profile?.role || 'instructor'} className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-[#dadce0] object-cover" />
                     <div>
                         <h2 className="text-[17px] sm:text-[20px] font-medium text-[#202124] leading-tight">{profile?.name || profile?.fullName}</h2>
-                        <p className="text-[#1a73e8] font-medium text-[12px] mt-1 leading-none">{profile?.role === 'assistant' ? 'מנהלן' : (profile?.group?.toString() === '0' ? 'מדריך כללי' : `מחלקה ${profile?.group}`)}</p>
+                        <p className="text-[#1a73e8] font-medium text-[12px] mt-1 leading-none">
+                            {courseName} • {profile?.role === 'assistant' ? 'מנהלן' : (profile?.group?.toString() === '0' ? 'מדריך כללי' : `מחלקה ${profile?.group}`)}
+                        </p>
                     </div>
                 </div>
                 <button onClick={() => setView('login')} title="התנתקות" className="bg-[#fce8e6] hover:bg-[#fad2cf] p-2.5 rounded-full text-[#d93025] transition-all"><UserCircle size={22} /></button>
             </header>
-
-            <BulletinBoardBanner boardId="instructors" />
 
             {profile?.role !== 'assistant' && (
                 <div className="hidden sm:flex bg-white rounded-full p-1 border border-[#dadce0] mb-4 sm:mb-6 gap-1 overflow-x-auto no-scrollbar shrink-0">
@@ -437,7 +469,9 @@ export default function InstructorView({
                                     </span>
                                 </div>
                             </div>
-                            <span className="text-[14px] font-medium text-[#1a73e8] group-hover:underline">הזן נוכחות</span>
+                            <span className="text-[14px] font-medium text-[#1a73e8] group-hover:underline">
+                                {isReadOnlyArchive ? 'צפה בנוכחות' : 'הזן נוכחות'}
+                            </span>
                         </button>
                     ))}
                     {attendanceEvents.length === 0 && <div className="text-center py-10 italic text-[#5f6368]">אין מפגשים רשומים</div>}

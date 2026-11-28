@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { X, Award, MessageSquare, Check, AlertCircle } from 'lucide-react';
-import { doc, setDoc } from 'firebase/firestore';
-import { db, appId } from '@/config/firebase';
+import { setDoc } from 'firebase/firestore';
+import { db } from '@/config/firebase';
+import { courseItemDocRef } from '@/config/paths';
+import { useCourse } from '@/context/CourseContext';
 import { Exam, GradeRecord } from '@/types/exam';
 import { UserProfile } from '@/types/user';
 import { calculateTotalScore } from '@/utils/exams';
@@ -21,6 +23,7 @@ export const GradeEntryModal: React.FC<GradeEntryModalProps> = ({
     onClose,
     showToast,
 }) => {
+    const { courseId, isReadOnlyArchive } = useCourse();
     const [scores, setScores] = useState<Record<string, number>>(() => {
         if (existingGrade?.scores) return { ...existingGrade.scores };
         const initial: Record<string, number> = {};
@@ -46,6 +49,10 @@ export const GradeEntryModal: React.FC<GradeEntryModalProps> = ({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (!courseId || isReadOnlyArchive) {
+            showToast('הקורס במצב ארכיון לקריאה בלבד — לא ניתן לשמור ציון', 'error');
+            return;
+        }
         setLoading(true);
 
         const studentId = student.id || student.phone || '';
@@ -61,7 +68,7 @@ export const GradeEntryModal: React.FC<GradeEntryModalProps> = ({
         };
 
         try {
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'grades', gradeKey), payload, { merge: true });
+            await setDoc(courseItemDocRef(db, courseId, 'grades', gradeKey), payload, { merge: true });
             showToast(`הציון והערכת החניך (${student.name}) נשמרו בהצלחה!`);
             setLoading(false);
             onClose();

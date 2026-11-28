@@ -1,17 +1,17 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
     Users, Plus, GraduationCap,
-    FileText, PieChart, Lock, Unlock, Calendar, KeyRound, Smartphone, Megaphone
+    FileText, PieChart, Lock, Unlock, Calendar, KeyRound, Smartphone
 } from 'lucide-react';
-import { doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
-import { db, appId } from '../config/firebase';
-import { LOGO_URL } from '../config/constants';
+import { setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
+import { db } from '../config/firebase';
+import { courseConfigDocRef, courseItemDocRef } from '../config/paths';
+import { useCourse } from '../context/CourseContext';
 import { parseUsersCSV, exportUsersToCSV } from '../utils/csv';
 import { MobileBottomNav } from '../components/navigation/MobileBottomNav';
 import { UserProfile, UserRole } from '../types/user';
 import { Exam, GradeRecord } from '../types/exam';
 import { CourseEvent, AttendanceMap } from '../types/event';
-import { BulletinBoardBanner } from '../components/bulletin/BulletinBoardBanner';
 
 import { AdminEventsView } from './admin/AdminEventsView';
 import { AdminAnalyticsView } from './admin/AdminAnalyticsView';
@@ -24,7 +24,6 @@ const UserFormModal = React.lazy(() => import('../components/users/UserFormModal
 const ExamBuilderModal = React.lazy(() => import('../components/exams/ExamBuilderModal').then(m => ({ default: m.ExamBuilderModal })));
 const GradeEntryModal = React.lazy(() => import('../components/exams/GradeEntryModal').then(m => ({ default: m.GradeEntryModal })));
 const EventBuilderModal = React.lazy(() => import('../components/events/EventBuilderModal').then(m => ({ default: m.EventBuilderModal })));
-const BulletinEditorModal = React.lazy(() => import('../components/bulletin/BulletinEditorModal').then(m => ({ default: m.BulletinEditorModal })));
 
 export interface SiteSettings {
     isSiteClosed?: boolean;
@@ -45,6 +44,7 @@ export interface AdminViewProps {
     showToast: (message: string, type?: 'success' | 'error') => void;
     showAlert: (title: string, message: string) => void;
     siteSettings?: SiteSettings;
+    usersLoading?: boolean;
 }
 
 type AdminSubView = 'reports' | 'analytics' | 'users' | 'exams' | 'events';
@@ -61,8 +61,12 @@ export default function AdminView({
     setView,
     showToast,
     showAlert,
-    siteSettings
+    siteSettings,
+    usersLoading = false
 }: AdminViewProps) {
+    const { courseId, currentCourse, isReadOnlyArchive } = useCourse();
+    const courseName = currentCourse?.name || 'ניהול קורס';
+    const courseLogo = currentCourse?.logoUrl || '/logo.png';
     const [adminSubView, setAdminSubViewInternal] = useState<AdminSubView>('reports');
     const [selectedStudentProfile, setSelectedStudentProfile] = useState<UserProfile | null>(null);
     const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
@@ -74,7 +78,6 @@ export default function AdminView({
     const [isEventModalOpen, setIsEventModalOpen] = useState(false);
     const [eventToEdit, setEventToEdit] = useState<CourseEvent | null>(null);
     const [selectedAttendanceEvent, setSelectedAttendanceEvent] = useState<CourseEvent | null>(null);
-    const [isBulletinModalOpen, setIsBulletinModalOpen] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const handlePushState = (newSubView: AdminSubView, studentId: string | null) => {
@@ -176,6 +179,10 @@ export default function AdminView({
     const isIdan = profile?.name?.trim() === "עידן קרבצ'יק";
 
     const handleImportCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        if (isReadOnlyArchive || !courseId) {
+            showToast('הקורס במצב ארכיון לקריאה בלבד — לא ניתן לייבא משתמשים', 'error');
+            return;
+        }
         const file = e.target.files?.[0];
         if (!file) return;
         const reader = new FileReader();
@@ -190,7 +197,7 @@ export default function AdminView({
                     const chunk = users.slice(i, i + batchSize);
                     const batch = writeBatch(db);
                     chunk.forEach((u: any) => {
-                        const userRef = doc(db, `artifacts/${appId}/public/data/users/${u.id}`);
+                        const userRef = courseItemDocRef(db, courseId, 'users', u.id);
                         batch.set(userRef, u, { merge: true });
                     });
                     await batch.commit();
@@ -213,27 +220,24 @@ export default function AdminView({
         <div className="p-3 sm:p-6 lg:p-8 max-w-[1600px] mx-auto w-full space-y-4 sm:space-y-6 pb-24 sm:pb-8 text-right text-[#202124] font-sans" dir="rtl">
             <header className="bg-white p-4 sm:p-6 rounded-[24px] border border-[#dadce0] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div className="flex items-center gap-3">
-                    <img src={LOGO_URL} className="w-9 h-9 sm:w-10 sm:h-10 object-contain" alt="Logo" />
-                    <h2 className="text-[17px] sm:text-[20px] font-medium text-[#202124] leading-tight">ניהול קורס - {profile.name || profile.fullName}</h2>
+                    <img src={courseLogo} className="w-9 h-9 sm:w-10 sm:h-10 object-contain rounded-lg" alt={courseName} />
+                    <div>
+                        <h2 className="text-[17px] sm:text-[20px] font-medium text-[#202124] leading-tight">
+                            {courseName} - {profile.name || profile.fullName}
+                        </h2>
+                        {currentCourse?.name && (
+                            <p className="text-[12px] text-[#5f6368] mt-0.5 leading-none">ניהול קורס</p>
+                        )}
+                    </div>
                 </div>
                 <div className="flex items-center gap-2 self-end sm:self-auto flex-wrap">
-                    {(isIdan || profile?.role === 'admin') && (
-                        <button
-                            onClick={() => setIsBulletinModalOpen(true)}
-                            className="h-9 px-3.5 rounded-full transition-colors bg-[#e8f0fe] hover:bg-[#d2e3fc] text-[#1a73e8] border border-[#d2e3fc] flex items-center gap-1.5 font-medium text-[13px] shadow-2xs hover:shadow-xs cursor-pointer"
-                            title="ערוך לוח מודעות ועדכונים (חניכים ומדריכים)"
-                            aria-label="ערוך לוח מודעות ועדכונים"
-                        >
-                            <Megaphone size={16} />
-                            <span>לוח מודעות</span>
-                        </button>
-                    )}
-                    {(isIdan || profile?.role === 'admin') && (
+                    {!isReadOnlyArchive && (isIdan || profile?.role === 'admin') && (
                         <>
                             <button
                                 onClick={async () => {
+                                    if (!courseId || isReadOnlyArchive) return;
                                     const nextMethod = siteSettings?.staffLoginMethod === 'otp' ? 'passcode' : 'otp';
-                                    await setDoc(doc(db, 'artifacts', appId, 'public', 'config'), { staffLoginMethod: nextMethod }, { merge: true });
+                                    await setDoc(courseConfigDocRef(db, courseId), { staffLoginMethod: nextMethod }, { merge: true });
                                     showToast(nextMethod === 'otp' ? "מצב כניסת צוות שונה ל-SMS (OTP)" : "מצב כניסת צוות שונה לקוד גישה סטטי");
                                 }}
                                 className="h-9 px-3 rounded-full transition-colors bg-[#f8f9fa] text-[#174ea6] border border-[#dadce0] hover:bg-[#e8f0fe] flex items-center gap-1.5 font-medium text-[13px] cursor-pointer"
@@ -244,8 +248,9 @@ export default function AdminView({
                             </button>
                             <button
                                 onClick={async () => {
+                                    if (!courseId || isReadOnlyArchive) return;
                                     const isClosed = !siteSettings?.isSiteClosed;
-                                    await setDoc(doc(db, 'artifacts', appId, 'public', 'config'), { isSiteClosed: isClosed }, { merge: true });
+                                    await setDoc(courseConfigDocRef(db, courseId), { isSiteClosed: isClosed }, { merge: true });
                                     showToast(isClosed ? "האתר נסגר כעת למשתמשים" : "האתר נפתח מחדש למשתמשים", isClosed ? "error" : "success");
                                 }}
                                 className={`h-9 px-3 rounded-full transition-colors border cursor-pointer ${siteSettings?.isSiteClosed ? 'bg-[#fce8e6] text-[#991b1b] border-[#fce8e6]' : 'bg-[#f8f9fa] text-[#3c4043] border-[#dadce0] hover:text-[#202124]'}`}
@@ -258,12 +263,6 @@ export default function AdminView({
                     <button onClick={() => setView('login')} className="h-9 px-4 rounded-full text-[#991b1b] font-semibold bg-[#fee2e2] hover:bg-[#fecaca] transition-colors text-[13px] cursor-pointer">התנתק</button>
                 </div>
             </header>
-
-            <BulletinBoardBanner
-                boardId="instructors"
-                showEditButton={true}
-                onEditClick={() => setIsBulletinModalOpen(true)}
-            />
 
             {/* Admin Subview Navigation Bar */}
             <div className="hidden sm:flex w-full bg-white p-1 rounded-full border border-[#dadce0] gap-1 overflow-x-auto no-scrollbar shrink-0">
@@ -283,11 +282,29 @@ export default function AdminView({
                     filteredStudents={filteredStudents}
                     attendance={attendance}
                     showToast={showToast}
-                    onOpenAddEvent={() => { setEventToEdit(null); setIsEventModalOpen(true); }}
-                    onEditEvent={(ev) => { setEventToEdit(ev); setIsEventModalOpen(true); }}
+                    onOpenAddEvent={() => {
+                        if (isReadOnlyArchive) {
+                            showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
+                            return;
+                        }
+                        setEventToEdit(null);
+                        setIsEventModalOpen(true);
+                    }}
+                    onEditEvent={(ev) => {
+                        if (isReadOnlyArchive) {
+                            showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
+                            return;
+                        }
+                        setEventToEdit(ev);
+                        setIsEventModalOpen(true);
+                    }}
                     onDeleteEvent={async (ev) => {
+                        if (isReadOnlyArchive || !courseId) {
+                            showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
+                            return;
+                        }
                         if (window.confirm(`האם למחוק את האירוע "${ev.title}"?`)) {
-                            await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'events', ev.id));
+                            await deleteDoc(courseItemDocRef(db, courseId, 'events', ev.id));
                             showToast('האירוע שנבחר נמחק');
                         }
                     }}
@@ -303,36 +320,81 @@ export default function AdminView({
                     uniqueUsersList={usersList}
                     currentRole={(profile?.role || 'admin') as UserRole}
                     onSelectStudent={(student) => handleSelectStudentProfile(student)}
-                    onEditUser={(user) => { setUserToEdit(user); setIsAddUserModalOpen(true); }}
+                    onEditUser={(user) => {
+                        if (isReadOnlyArchive) {
+                            showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
+                            return;
+                        }
+                        setUserToEdit(user);
+                        setIsAddUserModalOpen(true);
+                    }}
                     onDeleteUser={(userId) => deleteUser(userId)}
-                    onOpenAddModal={() => { setUserToEdit(null); setIsAddUserModalOpen(true); }}
+                    onOpenAddModal={() => {
+                        if (isReadOnlyArchive) {
+                            showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
+                            return;
+                        }
+                        setUserToEdit(null);
+                        setIsAddUserModalOpen(true);
+                    }}
                     onExportCSV={handleExportCSV}
                     fileInputRef={fileInputRef}
                     handleImportCSV={handleImportCSV}
+                    isLoading={usersLoading}
                 />
             )}
 
             {adminSubView === 'exams' && (
                 <AdminExamsView
                     exams={exams}
-                    onOpenAddExam={() => { setExamToEdit(null); setIsExamModalOpen(true); }}
-                    onEditExam={(exam) => { setExamToEdit(exam); setIsExamModalOpen(true); }}
+                    onOpenAddExam={() => {
+                        if (isReadOnlyArchive) {
+                            showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
+                            return;
+                        }
+                        setExamToEdit(null);
+                        setIsExamModalOpen(true);
+                    }}
+                    onEditExam={(exam) => {
+                        if (isReadOnlyArchive) {
+                            showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
+                            return;
+                        }
+                        setExamToEdit(exam);
+                        setIsExamModalOpen(true);
+                    }}
                     onDeleteExam={async (exam) => {
+                        if (isReadOnlyArchive || !courseId) {
+                            showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
+                            return;
+                        }
                         if (window.confirm(`האם למחוק את המבחן "${exam.title}"?`)) {
-                            await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'exams', exam.id));
+                            await deleteDoc(courseItemDocRef(db, courseId, 'exams', exam.id));
                             showToast('המבחן שנבחר נמחק');
                         }
                     }}
                     onToggleExamVisibility={async (exam) => {
-                        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'exams', exam.id), { isVisible: !exam.isVisible }, { merge: true });
+                        if (isReadOnlyArchive || !courseId) {
+                            showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
+                            return;
+                        }
+                        await setDoc(courseItemDocRef(db, courseId, 'exams', exam.id), { isVisible: !exam.isVisible }, { merge: true });
                         showToast(exam.isVisible ? "המבחן הוסתר מהצוות" : "המבחן נפתח לצוות");
                     }}
                     onToggleStudentVisibility={async (exam) => {
-                        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'exams', exam.id), { isStudentVisible: !exam.isStudentVisible }, { merge: true });
+                        if (isReadOnlyArchive || !courseId) {
+                            showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
+                            return;
+                        }
+                        await setDoc(courseItemDocRef(db, courseId, 'exams', exam.id), { isStudentVisible: !exam.isStudentVisible }, { merge: true });
                         showToast(exam.isStudentVisible ? "הציונים הוסתרו מהחניכים" : "הציונים גלויים לחניכים");
                     }}
                     onToggleVerbalOnly={async (exam) => {
-                        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'exams', exam.id), { showVerbalOnly: !exam.showVerbalOnly }, { merge: true });
+                        if (isReadOnlyArchive || !courseId) {
+                            showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
+                            return;
+                        }
+                        await setDoc(courseItemDocRef(db, courseId, 'exams', exam.id), { showVerbalOnly: !exam.showVerbalOnly }, { merge: true });
                         showToast(exam.showVerbalOnly ? "הורדת הגדרת הערכה מילולית בלבד" : "הוגדר: לחניכים תוצג הערכה מילולית בלבד");
                     }}
                 />
@@ -352,6 +414,7 @@ export default function AdminView({
                     grades={grades}
                     handleSelectStudentProfile={(student) => handleSelectStudentProfile(student)}
                     handleExportCSV={handleExportCSV}
+                    isLoading={usersLoading}
                 />
             )}
 
@@ -404,20 +467,11 @@ export default function AdminView({
                         showToast={showToast}
                     />
                 )}
-
-                {isBulletinModalOpen && (
-                    <BulletinEditorModal
-                        isOpen={isBulletinModalOpen}
-                        onClose={() => setIsBulletinModalOpen(false)}
-                        showToast={showToast}
-                        currentUserName={profile.name || profile.fullName}
-                    />
-                )}
             </React.Suspense>
 
             {/* Version Footer */}
             <footer className="mt-8 mb-20 sm:mb-8 text-center text-[12px] text-[#5f6368] font-normal" aria-label="גרסת מערכת">
-                קורס הנהגה • גרסה 1.0.0
+                {currentCourse?.name || 'קורס הנהגה'} • גרסה {__APP_VERSION__}
             </footer>
 
             <MobileBottomNav

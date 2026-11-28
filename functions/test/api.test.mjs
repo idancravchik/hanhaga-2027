@@ -1,19 +1,11 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..', '..');
-
-let z;
-try {
-  ({ z } = await import('zod'));
-} catch {
-  ({ z } = await import('../../apps/main/node_modules/zod/index.js'));
-}
 
 const normalizePhone = (p) => {
   if (!p) return '';
@@ -48,78 +40,7 @@ const matchesStaffName = (inputName, registeredName) => {
   return false;
 };
 
-describe('API & PWA Shell Security Mitigation Tests', () => {
-  test('API Key hashing produces consistent SHA-256 digest', () => {
-    const rawKey = 'hng_live_testkey1234567890';
-    const hash1 = crypto.createHash('sha256').update(rawKey).digest('hex');
-    const hash2 = crypto.createHash('sha256').update(rawKey).digest('hex');
-    assert.equal(hash1, hash2);
-    assert.equal(hash1.length, 64);
-  });
-
-  test('Privacy Check: Student tags must be omitted from output', () => {
-    const rawStudent = {
-      id: '0521234567',
-      name: 'ישראל ישראלי',
-      phone: '0521234567',
-      school: 'הריאלי (חיפה)',
-      department: 'מחלקה 1',
-      tags: ['allergy', 'epilepsy', 'vegan']
-    };
-
-    const { tags, ...sanitized } = rawStudent;
-    assert.equal(sanitized.tags, undefined);
-    assert.equal(sanitized.id, '0521234567');
-    assert.equal(sanitized.school, 'הריאלי (חיפה)');
-  });
-
-  test('Zod Schema validates Attendance status correctly', () => {
-    const AttendanceStatusSchema = z.union([
-      z.boolean(),
-      z.literal('missing'),
-      z.literal('חסר')
-    ]);
-
-    assert.equal(AttendanceStatusSchema.safeParse(true).success, true);
-    assert.equal(AttendanceStatusSchema.safeParse(false).success, true);
-    assert.equal(AttendanceStatusSchema.safeParse('missing').success, true);
-    assert.equal(AttendanceStatusSchema.safeParse('חסר').success, true);
-    assert.equal(AttendanceStatusSchema.safeParse('invalid_status').success, false);
-    assert.equal(AttendanceStatusSchema.safeParse(123).success, false);
-  });
-
-  test('Batch Attendance limits payload to 500 records', () => {
-    const BatchSchema = z.object({
-      eventId: z.string().min(1),
-      records: z.array(z.object({
-        studentId: z.string().min(1),
-        status: z.union([z.boolean(), z.literal('missing'), z.literal('חסר')])
-      })).min(1).max(500)
-    });
-
-    const validPayload = {
-      eventId: '1',
-      records: [
-        { studentId: '0521234567', status: true },
-        { studentId: '0547654321', status: false }
-      ]
-    };
-    assert.equal(BatchSchema.safeParse(validPayload).success, true);
-
-    const emptyPayload = { eventId: '1', records: [] };
-    assert.equal(BatchSchema.safeParse(emptyPayload).success, false);
-  });
-
-  test('Total score computation sums category weights accurately', () => {
-    const scores = {
-      'ניווט': 35,
-      'פיקוד ושליטה': 40,
-      'יוזמה': 25
-    };
-    const total = Object.values(scores).reduce((a, b) => a + Number(b), 0);
-    assert.equal(total, 100);
-  });
-
+describe('Portal Auth, Security & Service Worker Regression Tests', () => {
   test('SEC-HIGH-01: matchesStaffName rejects single-character and partial substring matches', () => {
     const registered = "עידן קרבצ'יק";
     assert.equal(matchesStaffName('ע', registered), false, 'Single character must not match');
@@ -165,5 +86,53 @@ describe('API & PWA Shell Security Mitigation Tests', () => {
 
     const swEntry = headersConfig.find((h) => h.source.includes('sw.js'));
     assert.ok(swEntry, 'Service worker Cache-Control rule must exist');
+  });
+
+  test('Per-course faculty passcode preserves default fallback and honors custom hash override', async () => {
+    const { hashPasscodeServer, isPasscodeValidServer } = await import('../lib/routes/auth.js');
+
+    const customPass = 'course-winter-2027';
+    const customHash = hashPasscodeServer(customPass);
+    assert.equal(customHash.length, 64);
+    assert.equal(hashPasscodeServer(`  ${customPass}  `), customHash);
+
+    // Custom hash set -> accepts only custom passcode
+    assert.equal(isPasscodeValidServer(customPass, customHash), true);
+    assert.equal(isPasscodeValidServer('wrong-pass', customHash), false);
+    assert.equal(isPasscodeValidServer('', customHash), false);
+
+    // No custom hash -> falls back to configured default / STAFF_PASSCODE
+    const prevEnv = process.env.STAFF_PASSCODE;
+    process.env.STAFF_PASSCODE = 'legacy-default-code';
+    try {
+      assert.equal(isPasscodeValidServer('legacy-default-code', undefined), true);
+      assert.equal(isPasscodeValidServer('legacy-default-code', null), true);
+      assert.equal(isPasscodeValidServer('legacy-default-code', customHash), false);
+    } finally {
+      if (prevEnv === undefined) delete process.env.STAFF_PASSCODE;
+      else process.env.STAFF_PASSCODE = prevEnv;
+    }
+  });
+
+  test('SW-01: Service Worker bypasses cross-origin fetches and CSP allows gstatic in connect-src', () => {
+    const swContent = fs.readFileSync(path.join(rootDir, 'apps', 'main', 'public', 'sw.js'), 'utf8');
+    assert.ok(swContent.includes('url.origin !== self.location.origin'), 'sw.js must bypass all cross-origin requests');
+
+    const firebaseConfig = JSON.parse(fs.readFileSync(path.join(rootDir, 'firebase.json'), 'utf8'));
+    const globalEntry = (firebaseConfig.hosting?.headers || []).find((h) => h.source === '**');
+    const csp = globalEntry.headers.find((h) => h.key === 'Content-Security-Policy')?.value || '';
+    const connectSrc = csp.split(';').find((d) => d.trim().startsWith('connect-src')) || '';
+    assert.ok(connectSrc.includes('https://www.gstatic.com'), 'connect-src must allow https://www.gstatic.com');
+    assert.ok(connectSrc.includes('https://fonts.gstatic.com'), 'connect-src must allow https://fonts.gstatic.com');
+  });
+
+  test('CLEANUP-01: App Check is removed from client and external REST API routers are removed from functions', () => {
+    const firebaseTs = fs.readFileSync(path.join(rootDir, 'apps', 'main', 'src', 'config', 'firebase.ts'), 'utf8');
+    assert.equal(firebaseTs.includes('initializeAppCheck'), false, 'firebase.ts must not initialize App Check');
+
+    const functionsIndex = fs.readFileSync(path.join(rootDir, 'functions', 'src', 'index.ts'), 'utf8');
+    for (const removedRouter of ['studentsRouter', 'eventsRouter', 'attendanceRouter', 'examsRouter', 'gradesRouter', 'reportsRouter']) {
+      assert.equal(functionsIndex.includes(removedRouter), false, `functions/src/index.ts must not mount ${removedRouter}`);
+    }
   });
 });

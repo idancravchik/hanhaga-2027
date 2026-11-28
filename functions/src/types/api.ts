@@ -1,18 +1,8 @@
 import { Request } from 'express';
-
-export type ApiKeyTier = 'attendance_rw' | 'read_all' | 'full_rw';
-
-export interface ApiKeyRecord {
-  keyHash: string;
-  name: string;
-  tier: ApiKeyTier;
-  isActive: boolean;
-  createdAt: string;
-  lastUsedAt?: string;
-}
+import type { DecodedIdToken } from 'firebase-admin/auth';
 
 export interface AuthenticatedRequest extends Request {
-  apiKeyInfo?: ApiKeyRecord;
+  superAdmin?: DecodedIdToken;
   requestId?: string;
 }
 

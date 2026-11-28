@@ -2,9 +2,9 @@ import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
 test.describe('Black-Box E2E: Accessibility, Keyboard Traps & Focus', () => {
-    test('A11Y-01: Automated WCAG 2.1 AA Audit on Landing View', async ({ page }) => {
-        await page.goto('/');
-        await expect(page.getByRole('heading', { name: 'מערכת הנהגה' })).toBeVisible();
+    test('A11Y-01: Automated WCAG 2.1 AA Audit on Course Login View (/c/hashlama-2026)', async ({ page }) => {
+        await page.goto('/c/hashlama-2026');
+        await expect(page.getByRole('heading', { name: 'השלמה 2026' })).toBeVisible({ timeout: 15000 });
 
         const accessibilityScanResults = await new AxeBuilder({ page })
             .withTags(['wcag2a', 'wcag2aa'])
@@ -15,10 +15,11 @@ test.describe('Black-Box E2E: Accessibility, Keyboard Traps & Focus', () => {
     });
 
     test('A11Y-02: Keyboard Navigation Tab Cycle on Login Form', async ({ page }) => {
-        await page.goto('/');
+        await page.goto('/c/hashlama-2026');
 
-        // Focus on first interactive tab
+        // Wait for course metadata & LoginView to render
         const studentTab = page.getByRole('button', { name: 'כניסת חניכים' });
+        await expect(studentTab).toBeVisible({ timeout: 15000 });
         await studentTab.focus();
         await expect(studentTab).toBeFocused();
 
@@ -40,10 +41,11 @@ test.describe('Black-Box E2E: Accessibility, Keyboard Traps & Focus', () => {
     });
 
     test('A11Y-03: Form Label Association and Accessibility Tree', async ({ page }) => {
-        await page.goto('/');
+        await page.goto('/c/hashlama-2026');
 
         const nameInput = page.locator('#student-name');
         const phoneInput = page.locator('#student-phone');
+        await expect(nameInput).toBeVisible({ timeout: 15000 });
 
         // Assert inputs have associated labels via htmlFor
         await expect(page.locator('label[for="student-name"]')).toHaveText('שם מלא');

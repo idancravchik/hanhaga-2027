@@ -11,7 +11,7 @@ export default defineConfig({
   workers: 1,
   reporter: 'list',
   use: {
-    baseURL: process.env.PLAYWRIGHT_BASE_URL || 'https://hanhaga-2027.web.app',
+    baseURL: process.env.PLAYWRIGHT_BASE_URL || 'https://course-hanhaga.web.app',
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',

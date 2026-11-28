@@ -10,7 +10,7 @@ interface ProtectedRouteProps {
 }
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, children, onUnauthorized }) => {
-    const { profile, role, loading } = useAuth();
+    const { profile, role, isSuperAdmin, loading } = useAuth();
 
     if (loading) {
         return (
@@ -18,6 +18,10 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, ch
                 <Loader2 className="animate-spin text-[#1a73e8]" size={36} />
             </div>
         );
+    }
+
+    if (isSuperAdmin) {
+        return <>{children}</>;
     }
 
     if (!profile || !role) {

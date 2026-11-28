@@ -14,7 +14,13 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: '0.0.0.0',
-    port: 5173
+    port: 5173,
+    proxy: {
+      '/api': {
+        target: 'https://course-hanhaga.web.app',
+        changeOrigin: true,
+      },
+    },
   },
   resolve: {
     alias: {
@@ -32,12 +38,6 @@ export default defineConfig({
             }
             if (id.includes('lucide-react')) {
               return 'vendor-lucide';
-            }
-            if (id.includes('html5-qrcode')) {
-              return 'vendor-qrcode';
-            }
-            if (id.includes('canvas-confetti')) {
-              return 'vendor-confetti';
             }
             if (id.includes('react/') || id.includes('react-dom/')) {
               return 'vendor-react';

@@ -2,17 +2,37 @@ import { initializeApp, getApps, App } from 'firebase-admin/app';
 import { getFirestore, Firestore } from 'firebase-admin/firestore';
 import { getAuth, Auth } from 'firebase-admin/auth';
 
-export const APP_ID = process.env.FIREBASE_APP_ID_OVERRIDE || 'hanhaga-2027';
+export const DEFAULT_PROJECT = 'course-hanhaga';
+export const DEFAULT_COURSE_ID = process.env.DEFAULT_COURSE_ID || 'hanhaga-2026';
 
 export const PATHS = {
-  USERS: `artifacts/${APP_ID}/public/data/users`,
-  EVENTS: `artifacts/${APP_ID}/public/data/events`,
-  ATTENDANCE: `artifacts/${APP_ID}/public/data/attendance`,
-  EXAMS: `artifacts/${APP_ID}/public/data/exams`,
-  GRADES: `artifacts/${APP_ID}/public/data/grades`,
-  API_KEYS: 'system_api_keys',
-  IDEMPOTENCY: 'system_idempotency'
-};
+  COURSES: 'courses',
+  TEMPLATES: 'templates'
+} as const;
+
+export interface CoursePaths {
+  META: string;
+  CONFIG: string;
+  USERS: string;
+  EVENTS: string;
+  ATTENDANCE: string;
+  EXAMS: string;
+  GRADES: string;
+  NOTES: string;
+}
+
+export function getCoursePaths(courseId: string): CoursePaths {
+  return {
+    META: `courses/${courseId}`,
+    CONFIG: `courses/${courseId}/config/settings`,
+    USERS: `courses/${courseId}/users`,
+    EVENTS: `courses/${courseId}/events`,
+    ATTENDANCE: `courses/${courseId}/attendance`,
+    EXAMS: `courses/${courseId}/exams`,
+    GRADES: `courses/${courseId}/grades`,
+    NOTES: `courses/${courseId}/notes`
+  };
+}
 
 export const RATE_LIMIT = {
   MAX_REQUESTS: 60,

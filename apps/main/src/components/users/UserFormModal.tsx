@@ -1,7 +1,9 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { X, UserPlus, Edit2, AlertCircle, Search, Check, ChevronUp, ChevronDown } from 'lucide-react';
-import { doc, setDoc } from 'firebase/firestore';
-import { db, appId } from '@/config/firebase';
+import { setDoc } from 'firebase/firestore';
+import { db } from '@/config/firebase';
+import { courseItemDocRef } from '@/config/paths';
+import { useCourse } from '@/context/CourseContext';
 import { UserProfile, UserRole } from '@/types/user';
 import { validateUserForm } from '@/utils/validation';
 import { SCHOOL_LIST, TAGS_CATALOG, getTagColorClasses } from '@/config/constants';
@@ -14,6 +16,7 @@ interface UserFormModalProps {
 }
 
 export const UserFormModal: React.FC<UserFormModalProps> = ({ userToEdit, onClose, showToast }) => {
+    const { courseId, isReadOnlyArchive } = useCourse();
     const isEdit = !!userToEdit;
 
     const [name, setName] = useState(userToEdit?.name || userToEdit?.fullName || '');
@@ -74,6 +77,11 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({ userToEdit, onClos
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 
+        if (!courseId || isReadOnlyArchive) {
+            showToast('הקורס במצב ארכיון לקריאה בלבד — לא ניתן לשמור משתמש', 'error');
+            return;
+        }
+
         const finalSchool = (school || schoolQuery || '').trim();
         const formData: Partial<UserProfile> = {
             name,
@@ -108,7 +116,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({ userToEdit, onClos
         };
 
         try {
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', userId), payload, { merge: true });
+            await setDoc(courseItemDocRef(db, courseId, 'users', userId), payload, { merge: true });
             showToast(isEdit ? 'פרטי המשתמש עודכנו בהצלחה!' : 'משתמש חדש נוצר בהצלחה!');
             setLoading(false);
             onClose();

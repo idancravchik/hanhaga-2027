@@ -12,6 +12,7 @@ interface UserManagementTableProps {
     onOpenAddModal?: () => void;
     onImportCSV?: () => void;
     onExportCSV?: () => void;
+    isLoading?: boolean;
 }
 
 export const UserManagementTable: React.FC<UserManagementTableProps> = ({
@@ -23,6 +24,7 @@ export const UserManagementTable: React.FC<UserManagementTableProps> = ({
     onOpenAddModal,
     onImportCSV,
     onExportCSV,
+    isLoading = false,
 }) => {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSchoolFilter, setSelectedSchoolFilter] = useState('');
@@ -145,11 +147,17 @@ export const UserManagementTable: React.FC<UserManagementTableProps> = ({
             {/* User List Cards / Table */}
             <div className="bg-white rounded-[24px] border border-[#dadce0] overflow-hidden">
                 <div className="p-4 bg-[#f8f9fa] border-b border-[#dadce0] text-[13px] font-medium text-[#5f6368] flex items-center justify-between">
-                    <span>סה"כ משתמשים: {filteredUsers.length}</span>
+                    <span>
+                        {isLoading && filteredUsers.length === 0
+                            ? 'טוען משתמשים...'
+                            : `סה"כ משתמשים: ${filteredUsers.length}`}
+                    </span>
                 </div>
 
                 <div className="divide-y divide-[#dadce0]">
-                    {filteredUsers.length === 0 ? (
+                    {isLoading && filteredUsers.length === 0 ? (
+                        <div className="p-8 text-center text-[#5f6368] text-[13px] font-normal animate-pulse">טוען משתמשים...</div>
+                    ) : filteredUsers.length === 0 ? (
                         <div className="p-8 text-center text-[#5f6368] text-[13px] font-normal">לא נמצאו משתמשים התואמים את המסננים</div>
                     ) : (
                         filteredUsers.map((u) => {

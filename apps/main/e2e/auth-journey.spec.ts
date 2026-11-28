@@ -1,19 +1,20 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('Black-Box E2E: Landing, Auth & Session Protection', () => {
+test.describe('Black-Box E2E: Landing, Auth & Session Protection (/c/hashlama-2026)', () => {
     test.beforeEach(async ({ page }) => {
-        await page.goto('/');
+        await page.goto('/c/hashlama-2026');
+        await expect(page.getByRole('heading', { name: 'השלמה 2026' })).toBeVisible({ timeout: 15000 });
     });
 
-    test('TC-01: Landing Page UI Elements & RTL Shell', async ({ page }) => {
+    test('TC-01: Course Login Page UI Elements & RTL Shell', async ({ page }) => {
         // Assert RTL root
         const dir = await page.locator('html').getAttribute('dir');
         expect(dir).toBe('rtl');
 
-        // Assert Title, Subtitle, and Logo
-        await expect(page.getByRole('heading', { name: 'מערכת הנהגה' })).toBeVisible();
-        await expect(page.getByText('ניהול והערכה לקורסי מנהיגות')).toBeVisible();
-        await expect(page.getByRole('img', { name: 'Logo' })).toBeVisible();
+        // Assert Course Title, Subtitle, and Logo
+        await expect(page.getByRole('heading', { name: 'השלמה 2026' })).toBeVisible();
+        await expect(page.getByText('פורטל חניכים ומדריכים')).toBeVisible();
+        await expect(page.getByRole('img', { name: 'השלמה 2026' })).toBeVisible();
 
         // Assert Login Tabs
         await expect(page.getByRole('button', { name: 'כניסת חניכים' })).toBeVisible();
@@ -55,9 +56,11 @@ test.describe('Black-Box E2E: Landing, Auth & Session Protection', () => {
         await page.locator('#student-phone').fill('0509999999');
         await page.getByRole('button', { name: 'התחבר למערכת' }).click();
 
-        // Must display error toast and remain safely on landing view without crashing
-        await expect(page.getByRole('status').or(page.getByText(/לא נמצא|שגיאה/)).first()).toBeVisible({ timeout: 5000 });
-        await expect(page.getByRole('heading', { name: 'מערכת הנהגה' })).toBeVisible();
+        // Must display error toast and remain safely on course login view without crashing
+        await expect(
+            page.getByRole('status').or(page.getByText(/לא נמצא|שגיאה|שגויים|אינם מורשים/)).first()
+        ).toBeVisible({ timeout: 10000 });
+        await expect(page.getByRole('heading', { name: 'השלמה 2026' })).toBeVisible();
     });
 
     test('TC-05: Staff Login Passcode Validation Failure', async ({ page }) => {
@@ -69,15 +72,16 @@ test.describe('Black-Box E2E: Landing, Auth & Session Protection', () => {
         if (await passcodeInput.isVisible()) {
             await passcodeInput.fill('wrong-passcode-999');
             await page.getByRole('button', { name: /התחבר כאיש צוות/i }).click();
-            await expect(page.getByText(/שגיאה|שגוי|לא נמצא/).first()).toBeVisible({ timeout: 5000 });
+            await expect(
+                page.getByRole('status').or(page.getByText(/שגיאה|שגוי|שגויים|לא נמצא|אינם מורשים/)).first()
+            ).toBeVisible({ timeout: 10000 });
         }
     });
 
     test('TC-06: Session Tampering & Privilege Escalation Rejection', async ({ page }) => {
-        await page.goto('/');
         await page.evaluate(() => {
             localStorage.setItem(
-                'hanhaga_profile',
+                'hanhaga_profile_hashlama-2026',
                 JSON.stringify({
                     profile: { id: 'forged-attacker', phone: '0500000000', name: 'Malicious Actor', role: 'admin' },
                     expiresAt: Date.now() + 3600_000,
@@ -87,8 +91,8 @@ test.describe('Black-Box E2E: Landing, Auth & Session Protection', () => {
         await page.reload();
 
         // The system must validate the session token, reject the tampering, and keep the user on login
-        await expect(page.getByRole('heading', { name: 'מערכת הנהגה' })).toBeVisible();
-        const stored = await page.evaluate(() => localStorage.getItem('hanhaga_profile'));
+        await expect(page.getByRole('heading', { name: 'השלמה 2026' })).toBeVisible({ timeout: 15000 });
+        const stored = await page.evaluate(() => localStorage.getItem('hanhaga_profile_hashlama-2026'));
         expect(stored).toBeNull();
     });
 });
