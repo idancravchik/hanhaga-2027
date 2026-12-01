@@ -212,7 +212,8 @@ export default function AdminView({
     };
 
     const handleExportCSV = () => {
-        exportUsersToCSV(usersList, attendance, grades, eventsList, exams, 'דוח_מנהיגות');
+        const filenamePrefix = currentCourse?.name ? `דוח_${currentCourse.name}` : 'דוח_מנהיגות';
+        exportUsersToCSV(usersList, attendance, grades, attendanceEvents, exams, filenamePrefix, notes);
         showToast('הדוח יוצא בהצלחה!');
     };
 

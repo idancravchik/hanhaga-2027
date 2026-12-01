@@ -1,4 +1,4 @@
-import { ExamCategory } from '@/types/exam';
+import { Exam, ExamCategory, GradeRecord } from '@/types/exam';
 
 export interface ExamValidationResult {
     isValid: boolean;
@@ -37,4 +37,31 @@ export const validateExamWeight = (categories: ExamCategory[]): ExamValidationRe
 export const calculateTotalScore = (scores: Record<string, number> | undefined): number => {
     if (!scores) return 0;
     return Object.values(scores).reduce((sum, val) => sum + (Number(val) || 0), 0);
+};
+
+const sumValidScores = (values: unknown[]): number | null => {
+    let sum = 0;
+    let hasAnyScore = false;
+    for (const raw of values) {
+        if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+            const num = Number(raw);
+            if (Number.isFinite(num)) {
+                sum += num;
+                hasAnyScore = true;
+            }
+        }
+    }
+    return hasAnyScore ? Math.round(sum * 100) / 100 : null;
+};
+
+export const calculateExamScore = (exam: Exam, grade?: GradeRecord | null): number | null => {
+    if (!grade || !grade.scores || typeof grade.scores !== 'object') {
+        return null;
+    }
+    const categories = exam.categories || [];
+    const values =
+        categories.length > 0
+            ? categories.map((cat) => grade.scores[cat.name])
+            : Object.values(grade.scores);
+    return sumValidScores(values);
 };
