@@ -134,7 +134,7 @@ const AppContent: React.FC = () => {
         setEventsList([]);
     }, [courseId, routeMode]);
 
-    // Public course configuration subscription (needed on LoginView for isSiteClosed & staffLoginMethod)
+    // Public course configuration subscription (needed on LoginView for isSiteClosed and passcode hash)
     useEffect(() => {
         if (!canAccessCourseData) return;
         const unsubSettings = onSnapshot(
@@ -279,15 +279,6 @@ const AppContent: React.FC = () => {
                 },
                 (err) => console.warn('Grades subscription error:', err)
             );
-            const unsubNotes = onSnapshot(
-                query(courseColRef(db, courseId, 'notes'), where('studentId', '==', studentId)),
-                (s) => {
-                    const m: Record<string, any> = {};
-                    s.docs.forEach((d) => (m[d.id] = { id: d.id, ...d.data() }));
-                    setNotes(m);
-                },
-                (err) => console.warn('Notes subscription error:', err)
-            );
             const unsubAtt = onSnapshot(
                 courseItemDocRef(db, courseId, 'attendance', studentId),
                 (d) => {
@@ -299,7 +290,6 @@ const AppContent: React.FC = () => {
             );
             return () => {
                 unsubGrades();
-                unsubNotes();
                 unsubAtt();
             };
         } else {

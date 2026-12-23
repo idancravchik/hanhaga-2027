@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
     Users, Plus, GraduationCap,
-    FileText, PieChart, Lock, Unlock, Calendar, KeyRound, Smartphone
+    FileText, PieChart, Lock, Unlock, Calendar
 } from 'lucide-react';
 import { setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../config/firebase';
@@ -27,7 +27,6 @@ const EventBuilderModal = React.lazy(() => import('../components/events/EventBui
 
 export interface SiteSettings {
     isSiteClosed?: boolean;
-    staffLoginMethod?: 'otp' | 'passcode';
     [key: string]: any;
 }
 
@@ -233,19 +232,6 @@ export default function AdminView({
                 <div className="flex items-center gap-2 self-end sm:self-auto flex-wrap">
                     {!isReadOnlyArchive && (isIdan || profile?.role === 'admin') && (
                         <>
-                            <button
-                                onClick={async () => {
-                                    if (!courseId || isReadOnlyArchive) return;
-                                    const nextMethod = siteSettings?.staffLoginMethod === 'otp' ? 'passcode' : 'otp';
-                                    await setDoc(courseConfigDocRef(db, courseId), { staffLoginMethod: nextMethod }, { merge: true });
-                                    showToast(nextMethod === 'otp' ? "מצב כניסת צוות שונה ל-SMS (OTP)" : "מצב כניסת צוות שונה לקוד גישה סטטי");
-                                }}
-                                className="h-9 px-3 rounded-full transition-colors bg-[#f8f9fa] text-[#174ea6] border border-[#dadce0] hover:bg-[#e8f0fe] flex items-center gap-1.5 font-medium text-[13px] cursor-pointer"
-                                title={siteSettings?.staffLoginMethod === 'otp' ? 'שנה מצב כניסת צוות לקוד סטטי' : 'שנה מצב כניסת צוות ל-SMS OTP'}
-                            >
-                                {siteSettings?.staffLoginMethod === 'otp' ? <Smartphone size={16} /> : <KeyRound size={16} />}
-                                <span className="hidden sm:inline">{siteSettings?.staffLoginMethod === 'otp' ? 'כניסת צוות: SMS' : 'כניסת צוות: קוד סטטי'}</span>
-                            </button>
                             <button
                                 onClick={async () => {
                                     if (!courseId || isReadOnlyArchive) return;
