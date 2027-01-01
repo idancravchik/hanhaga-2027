@@ -14,8 +14,6 @@ interface AuthContextType {
     isSuperAdmin: boolean;
     loading: boolean;
     loginStudent: (name: string, phone: string, usersList: UserProfile[]) => Promise<{ success: boolean; message?: string }>;
-    requestStaffOTP: (phone: string, name: string, usersList: UserProfile[]) => Promise<{ success: boolean; step?: 'otp'; message?: string; roleFound?: UserRole }>;
-    verifyStaffOTP: (otp: string, pendingUser?: UserProfile | null) => Promise<{ success: boolean; message?: string }>;
     loginStaffWithStaticPasscode: (name: string, phone: string, passcode: string, usersList: UserProfile[], customPasscodeHash?: string | null) => Promise<{ success: boolean; message?: string }>;
     logout: () => Promise<void>;
 }
@@ -253,12 +251,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const [authCourseId, setAuthCourseId] = useState<string | null>(null);
     const [profile, setProfile] = useState<UserProfile | null>(() => readStoredProfile(courseId));
     const [loading, setLoading] = useState(true);
-    const [pendingStaffUser, setPendingStaffUser] = useState<UserProfile | null>(null);
 
     // Reload course-scoped localStorage profile whenever active courseId changes
     useEffect(() => {
         setProfile(readStoredProfile(courseId));
-        setPendingStaffUser(null);
     }, [courseId]);
 
     useEffect(() => {
@@ -388,11 +384,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                         setSessionProfile({ ...profile, role: (data.role || 'student') });
                     }
                 } else {
-                    const bootstrapPhone = normalizePhone(import.meta.env.VITE_ADMIN_BOOTSTRAP_PHONE || '');
-                    if (!bootstrapPhone || normPhone !== bootstrapPhone) {
-                        console.warn('[SECURITY] Forged staff profile detected! Clearing session.');
-                        setSessionProfile(null);
-                    }
+                    console.warn('[SECURITY] Forged staff profile detected! Clearing session.');
+                    setSessionProfile(null);
                 }
             } catch (err) {
                 console.warn('Role verification check failed:', err);
@@ -512,114 +505,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         return { success: true };
     };
 
-    // Request Staff OTP via Firebase Phone Auth (with Cold-Load Firestore Fallback)
-    const requestStaffOTP = async (
-        phone: string,
-        name: string,
-        usersList: UserProfile[]
-    ): Promise<{ success: boolean; step?: 'otp'; message?: string; roleFound?: UserRole }> => {
-        if (!courseId) {
-            return { success: false, message: 'לא נבחר קורס פעיל' };
-        }
-
-        const normName = normalizeName(name);
-        const normPhone = normalizePhone(phone);
-
-        if (!normName || normName.length < 2 || normName.length > 100) {
-            return { success: false, message: 'הכנס שם מלא תקין' };
-        }
-        if (!normPhone || normPhone.length < 9 || normPhone.length > 10) {
-            return { success: false, message: 'הכנס מספר טלפון תקין (9-10 ספרות)' };
-        }
-
-        let found = (usersList || []).find((u) => {
-            const uName = normalizeName(u.name || u.fullName);
-            const uPhone = normalizePhone(u.phone || u.id);
-            return matchesStaffName(normName, uName) && uPhone === normPhone;
-        });
-
-        // Cold-load direct document lookup fallback when usersList is empty on initial LoginView load
-        if (!found) {
-            try {
-                await ensureAuth();
-                const foundDoc = await findCourseUserDocByPhone(courseId, normPhone);
-                if (foundDoc) {
-                    const uName = normalizeName(foundDoc.data.name || foundDoc.data.fullName);
-                    if (matchesStaffName(normName, uName)) {
-                        found = { id: foundDoc.id, phone: foundDoc.id, ...foundDoc.data } as UserProfile;
-                    }
-                }
-            } catch (err) {
-                console.warn('Direct staff OTP lookup error:', err);
-            }
-        }
-
-        if (!found) {
-            return { success: false, message: UNIFORM_AUTH_ERROR };
-        }
-
-        const userRole = (found.role || 'student').toLowerCase() as UserRole;
-        if (userRole === 'student') {
-            return { success: false, message: UNIFORM_AUTH_ERROR };
-        }
-
-        setPendingStaffUser(found);
-
-        try {
-            const formattedPhone = normPhone.startsWith('0') ? '+972' + normPhone.substring(1) : normPhone;
-            const { RecaptchaVerifier, signInWithPhoneNumber } = await import('firebase/auth');
-
-            // @ts-ignore
-            if (!window.recaptchaVerifier) {
-                // @ts-ignore
-                window.recaptchaVerifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
-                    size: 'invisible',
-                });
-            }
-
-            // @ts-ignore
-            const confirmationResult = await signInWithPhoneNumber(auth, formattedPhone, window.recaptchaVerifier);
-            // @ts-ignore
-            window.confirmationResult = confirmationResult;
-
-            return { success: true, step: 'otp', roleFound: userRole };
-        } catch (error: any) {
-            console.error('Firebase SMS Error:', error);
-            // @ts-ignore
-            window.recaptchaVerifier = null;
-            if (error?.code === 'auth/too-many-requests') {
-                return { success: false, message: 'נשלחו יותר מדי בקשות. נסה שוב מאוחר יותר או השתמש בקוד גישה סטטי.' };
-            }
-            return { success: false, message: `שגיאה בשליחת SMS: ${error?.message || error}` };
-        }
-    };
-
-    // Verify Staff OTP
-    const verifyStaffOTP = async (otp: string, pendingUserOverride?: UserProfile | null): Promise<{ success: boolean; message?: string }> => {
-        const cleanOtp = (otp || '').replace(/\D/g, '');
-        if (!cleanOtp || cleanOtp.length !== 6) return { success: false, message: 'הזן קוד בן 6 ספרות' };
-
-        const targetUser = pendingUserOverride || pendingStaffUser;
-
-        try {
-            // @ts-ignore
-            if (!window.confirmationResult) {
-                return { success: false, message: 'פג תוקף הבקשה. נסה לשלוח קוד מחדש.' };
-            }
-
-            // @ts-ignore
-            await window.confirmationResult.confirm(cleanOtp);
-
-            if (targetUser) {
-                setSessionProfile(targetUser);
-            }
-            setPendingStaffUser(null);
-            return { success: true };
-        } catch {
-            return { success: false, message: 'קוד אימות שגוי. נסה שוב.' };
-        }
-    };
-
     // Staff Login via Static Passcode (with server-side custom token attempt + strict client fallback)
     const loginStaffWithStaticPasscode = async (
         name: string,
@@ -703,30 +588,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             }
         }
 
-        // Bootstrap Admin Fallback
-        const bootstrapName = import.meta.env.VITE_ADMIN_BOOTSTRAP_NAME;
-        const bootstrapPhone = normalizePhone(import.meta.env.VITE_ADMIN_BOOTSTRAP_PHONE || '');
-
-        if (!found && bootstrapPhone && normPhone === bootstrapPhone && bootstrapName) {
-            if (matchesStaffName(normName, bootstrapName)) {
-                const masterAdmin: UserProfile = {
-                    id: normPhone,
-                    name: bootstrapName,
-                    fullName: bootstrapName,
-                    phone: normPhone,
-                    role: 'admin',
-                    school: 'מנהלה',
-                    tags: []
-                };
-                await ensureAuth();
-                if (!auth.currentUser) {
-                    return { success: false, message: 'שגיאה בחיבור לשירות האימות. נסה שוב או רענן את העמוד.' };
-                }
-                setSessionProfile(masterAdmin, passcode);
-                return { success: true };
-            }
-        }
-
         if (!found) {
             return { success: false, message: UNIFORM_AUTH_ERROR };
         }
@@ -746,7 +607,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     const logout = async () => {
         setSessionProfile(null);
-        setPendingStaffUser(null);
         setAuthCourseId(null);
         setIsSuperAdmin(false);
         try {
@@ -772,8 +632,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 isSuperAdmin,
                 loading,
                 loginStudent,
-                requestStaffOTP,
-                verifyStaffOTP,
                 loginStaffWithStaticPasscode,
                 logout,
             }}

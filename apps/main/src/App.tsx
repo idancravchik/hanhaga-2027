@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { onSnapshot, setDoc, deleteDoc, query, where } from 'firebase/firestore';
+import { onSnapshot, deleteDoc, query, where } from 'firebase/firestore';
 import { signInAnonymously } from 'firebase/auth';
 import { AlertTriangle, ArrowRight, Lock, Loader2, ShieldAlert } from 'lucide-react';
 
@@ -14,6 +14,7 @@ import { auth, db } from './config/firebase';
 import { courseColRef, courseConfigDocRef, courseItemDocRef } from './config/paths';
 import { UserProfile, UserRole } from './types/user';
 import { ModalState, ToastState, ToastType } from './types/ui';
+import { CourseAnnouncement } from './types/announcement';
 
 const LoginView = React.lazy(() => import('./views/LoginView'));
 const CourseGatewayView = React.lazy(() => import('./views/CourseGatewayView'));
@@ -95,6 +96,7 @@ const AppContent: React.FC = () => {
     const [notes, setNotes] = useState<Record<string, any>>({});
     const [siteSettings, setSiteSettings] = useState<any>(null);
     const [eventsList, setEventsList] = useState<any[]>([]);
+    const [announcements, setAnnouncements] = useState<CourseAnnouncement[]>([]);
 
     const [toast, setToast] = useState<ToastState>({ show: false, message: '', type: 'success' });
     const [modal, setModal] = useState<ModalState>({ show: false, title: '', message: '', isConfirm: false });
@@ -132,9 +134,10 @@ const AppContent: React.FC = () => {
         setAttendance({});
         setNotes({});
         setEventsList([]);
+        setAnnouncements([]);
     }, [courseId, routeMode]);
 
-    // Public course configuration subscription (needed on LoginView for isSiteClosed & staffLoginMethod)
+    // Public course configuration subscription (needed on LoginView for isSiteClosed and passcode hash)
     useEffect(() => {
         if (!canAccessCourseData) return;
         const unsubSettings = onSnapshot(
@@ -152,6 +155,71 @@ const AppContent: React.FC = () => {
         );
         return () => unsubSettings();
     }, [canAccessCourseData, courseId]);
+
+    // Role-scoped real-time announcements subscription (public 'all' visible on LoginView before login)
+    useEffect(() => {
+        if (!canAccessCourseData || !courseId || authLoading) {
+            if (!canAccessCourseData || !courseId) {
+                setAnnouncements([]);
+            }
+            return;
+        }
+
+        const normalizeTimestamp = (value: unknown): string => {
+            if (!value) return new Date().toISOString();
+            if (typeof value === 'string') return value;
+            if (
+                typeof value === 'object' &&
+                value !== null &&
+                'toDate' in value &&
+                typeof (value as { toDate: () => Date }).toDate === 'function'
+            ) {
+                return (value as { toDate: () => Date }).toDate().toISOString();
+            }
+            return '';
+        };
+
+        const role = effectiveProfile?.role;
+        const announcementsCol = courseColRef(db, courseId, 'announcements');
+        let announcementsQuery;
+
+        if (isSuperAdmin || (user && role === 'admin')) {
+            announcementsQuery = announcementsCol;
+        } else if (user && role && ['instructor', 'assistant', 'inspector'].includes(role)) {
+            announcementsQuery = query(announcementsCol, where('audience', 'in', ['all', 'staff']));
+        } else if (user && role === 'student') {
+            announcementsQuery = query(announcementsCol, where('audience', 'in', ['all', 'students']));
+        } else {
+            announcementsQuery = query(announcementsCol, where('audience', '==', 'all'));
+        }
+
+        const unsubAnnouncements = onSnapshot(
+            announcementsQuery,
+            (snapshot) => {
+                const list = snapshot.docs
+                    .map((d) => {
+                        const raw = d.data() as Record<string, unknown>;
+                        return {
+                            ...raw,
+                            id: d.id,
+                            createdAt: normalizeTimestamp(raw.createdAt),
+                            updatedAt: normalizeTimestamp(raw.updatedAt),
+                        } as CourseAnnouncement;
+                    })
+                    .sort((a, b) => {
+                        const timeA = a.createdAt ? Date.parse(a.createdAt) : 0;
+                        const timeB = b.createdAt ? Date.parse(b.createdAt) : 0;
+                        return (Number.isNaN(timeB) ? 0 : timeB) - (Number.isNaN(timeA) ? 0 : timeA);
+                    });
+                setAnnouncements(list);
+            },
+            (err) => {
+                console.warn('Announcements subscription error:', err);
+            }
+        );
+
+        return () => unsubAnnouncements();
+    }, [canAccessCourseData, courseId, authLoading, isSuperAdmin, user, effectiveProfile]);
 
     // SEC-HIGH-02: Gate authenticated Firestore subscriptions (exams, users, events) until a verified profile is active
     useEffect(() => {
@@ -229,36 +297,6 @@ const AppContent: React.FC = () => {
         };
     }, [canAccessCourseData, courseId, user, effectiveProfile, showToast]);
 
-    // Auto-persist real admin profile to Firestore if not already present (never for super_admin preview or read-only archive)
-    useEffect(() => {
-        if (!usersLoaded) return;
-        if (!canAccessCourseData || isReadOnlyArchive || isSuperAdmin) return;
-        if (!user || !profile || profile.role !== 'admin' || !profile.phone) return;
-        const phone = profile.phone;
-        const adminName = (profile.name || profile.fullName || '').trim();
-        if (!adminName) return;
-        const exists = usersList.some((u) => u.phone === phone || u.id === phone);
-        if (!exists) {
-            const userRef = courseItemDocRef(db, courseId, 'users', phone);
-            setDoc(
-                userRef,
-                {
-                    id: phone,
-                    name: adminName,
-                    fullName: adminName,
-                    phone: phone,
-                    role: 'admin',
-                    school: profile.school || 'מנהלה',
-                    tags: profile.tags || [],
-                    createdAt: new Date().toISOString(),
-                },
-                { merge: true }
-            ).catch((err) => {
-                console.warn('Syncing admin user to Firestore:', err);
-            });
-        }
-    }, [usersLoaded, canAccessCourseData, isReadOnlyArchive, isSuperAdmin, courseId, user, profile, usersList]);
-
     // Scoped Data Fetching for Student vs Staff
     useEffect(() => {
         if (!canAccessCourseData || !user || !effectiveProfile) {
@@ -279,15 +317,6 @@ const AppContent: React.FC = () => {
                 },
                 (err) => console.warn('Grades subscription error:', err)
             );
-            const unsubNotes = onSnapshot(
-                query(courseColRef(db, courseId, 'notes'), where('studentId', '==', studentId)),
-                (s) => {
-                    const m: Record<string, any> = {};
-                    s.docs.forEach((d) => (m[d.id] = { id: d.id, ...d.data() }));
-                    setNotes(m);
-                },
-                (err) => console.warn('Notes subscription error:', err)
-            );
             const unsubAtt = onSnapshot(
                 courseItemDocRef(db, courseId, 'attendance', studentId),
                 (d) => {
@@ -299,7 +328,6 @@ const AppContent: React.FC = () => {
             );
             return () => {
                 unsubGrades();
-                unsubNotes();
                 unsubAtt();
             };
         } else {
@@ -541,6 +569,7 @@ const AppContent: React.FC = () => {
                         <LoginView
                             usersList={usersList}
                             siteSettings={siteSettings}
+                            announcements={announcements.filter((a) => a.audience === 'all')}
                             showToast={showToast}
                             onLoginSuccess={() => {
                                 const targetView = effectiveProfile
@@ -559,6 +588,7 @@ const AppContent: React.FC = () => {
                                         grades={grades}
                                         attendance={attendance}
                                         eventsList={eventsList}
+                                        announcements={announcements.filter((a) => a.audience === 'all' || a.audience === 'students')}
                                         setView={setView}
                                     />
                                 </ProtectedRoute>
@@ -574,6 +604,7 @@ const AppContent: React.FC = () => {
                                         attendance={attendance}
                                         notes={notes}
                                         eventsList={eventsList}
+                                        announcements={announcements.filter((a) => a.audience === 'all' || a.audience === 'staff')}
                                         setView={setView}
                                         showToast={showToast}
                                     />
@@ -590,6 +621,12 @@ const AppContent: React.FC = () => {
                                         attendance={attendance}
                                         notes={notes}
                                         eventsList={eventsList}
+                                        announcements={
+                                            isSuperAdmin || effectiveProfile?.role === 'admin'
+                                                ? announcements
+                                                : announcements.filter((a) => a.audience === 'all' || a.audience === 'staff')
+                                        }
+                                        isSuperAdmin={isSuperAdmin}
                                         deleteUser={deleteUser}
                                         setView={setView}
                                         showToast={showToast}

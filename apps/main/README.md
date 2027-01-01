@@ -27,7 +27,6 @@ Hanhaga מרכזת במקום אחד את ניהול החניכים, צוות ה
 
 - Firebase App לצורך אתחול האפליקציה.
 - Firebase Authentication עם anonymous auth כחלק מאתחול הסשן.
-- Firebase Phone Authentication עם reCAPTCHA v3 ו-OTP לאנשי צוות.
 - Cloud Firestore עם `onSnapshot` לעדכונים בזמן אמת.
 - Firebase App Check עם reCAPTCHA v3.
 
@@ -43,8 +42,7 @@ Hanhaga מרכזת במקום אחד את ניהול החניכים, צוות ה
 ### התחברות והרשאות
 
 - התחברות לפי שם ומספר טלפון עם נרמול קלטים.
-- חניכים יכולים להתחבר ללא שליחת SMS כדי לצמצם עלויות.
-- אנשי צוות מתחברים באמצעות SMS OTP.
+- אנשי צוות מתחברים באמצעות קוד גישה סטטי (סיסמת סגל).
 - שמירת פרופיל מקומי ב-`localStorage` כדי לשמר את מצב המשתמש בין טעינות.
 - ניתוק והחזרה למסך ההתחברות.
 - אפשרות למנהל מורשה לסגור זמנית את האתר למשתמשים.
@@ -155,7 +153,7 @@ src/
   config/                  Firebase וקבועי מערכת
   utils/                   נרמול קלט
   views/
-    LoginView.jsx          התחברות ו-OTP
+    LoginView.jsx          התחברות (חניכים וצוות עם קוד גישה סטטי)
     AdminView.jsx          ניהול, דוחות, פילוחים וייצוא
     InstructorView.jsx     ציונים, נוכחות ותיקים אישיים
     StudentView.jsx        אזור אישי לצפייה

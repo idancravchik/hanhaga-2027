@@ -42,10 +42,9 @@ test.describe('Course Portal (/c/hashlama-2026) & PWA Security Suite', () => {
         await page.locator('#staff-name').fill('ע');
         await page.locator('#staff-phone').fill('0501111111');
         const passcodeInput = page.locator('#staff-passcode');
-        if (await passcodeInput.isVisible()) {
-            await passcodeInput.fill('test-passcode');
-        }
-        await page.getByRole('button', { name: /התחבר כאיש צוות|שלח קוד אימות/i }).click();
+        await expect(passcodeInput).toBeVisible();
+        await passcodeInput.fill('test-passcode');
+        await page.getByRole('button', { name: /התחבר כאיש צוות/i }).click();
 
         // Should stay on login view and display validation error toast
         await expect(page.getByRole('status').or(page.getByText(/שם מלא|שגיאה|שגויים|אינם מורשים/)).first()).toBeVisible({ timeout: 10000 });

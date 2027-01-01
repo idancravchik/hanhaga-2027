@@ -133,3 +133,19 @@ p, blockquote, li, span {
 ::-webkit-scrollbar-thumb:hover {
   background: #bdc1c6;
 }
+
+/* Native modal <dialog> scroll containment and backdrop (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background: rgba(32, 33, 36, 0.5);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Deferred form validation styling (Modern Web Guidance :user-invalid) */
+.announcement-field:user-invalid {
+  border-color: #d93025;
+  background-color: #fce8e6;
+}

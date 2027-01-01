@@ -31,6 +31,8 @@ test.describe('Black-Box E2E: Landing, Auth & Session Protection (/c/hashlama-20
         await page.getByRole('button', { name: 'כניסת צוות' }).click();
         await expect(page.locator('#staff-name')).toBeVisible();
         await expect(page.locator('#staff-phone')).toBeVisible();
+        await expect(page.locator('#staff-passcode')).toBeVisible();
+        await expect(page.getByRole('button', { name: 'התחבר כאיש צוות' })).toBeVisible();
 
         // Switch back to Student tab
         await page.getByRole('button', { name: 'כניסת חניכים' }).click();
@@ -69,13 +71,12 @@ test.describe('Black-Box E2E: Landing, Auth & Session Protection (/c/hashlama-20
         await page.locator('#staff-phone').fill('0501111111');
 
         const passcodeInput = page.locator('#staff-passcode');
-        if (await passcodeInput.isVisible()) {
-            await passcodeInput.fill('wrong-passcode-999');
-            await page.getByRole('button', { name: /התחבר כאיש צוות/i }).click();
-            await expect(
-                page.getByRole('status').or(page.getByText(/שגיאה|שגוי|שגויים|לא נמצא|אינם מורשים/)).first()
-            ).toBeVisible({ timeout: 10000 });
-        }
+        await expect(passcodeInput).toBeVisible();
+        await passcodeInput.fill('wrong-passcode-999');
+        await page.getByRole('button', { name: /התחבר כאיש צוות/i }).click();
+        await expect(
+            page.getByRole('status').or(page.getByText(/שגיאה|שגוי|שגויים|לא נמצא|אינם מורשים/)).first()
+        ).toBeVisible({ timeout: 10000 });
     });
 
     test('TC-06: Session Tampering & Privilege Escalation Rejection', async ({ page }) => {
