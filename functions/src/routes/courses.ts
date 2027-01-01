@@ -19,7 +19,8 @@ const COURSE_COLLECTIONS = [
   'grades',
   'attendance',
   'events',
-  'notes'
+  'notes',
+  'announcements'
 ] as const;
 
 const VALID_ROLES = new Set(['student', 'instructor', 'assistant', 'inspector', 'admin']);
@@ -337,9 +338,7 @@ router.post('/', authenticateSuperAdmin, async (req: AuthenticatedRequest, res: 
 
     const configSettings: Record<string, any> = {
       id: 'settings',
-      staffLoginMethod: 'passcode',
       isSiteClosed: false,
-      isOtpDisabled: true,
       isMixedAssessment: false,
       tagCatalog: [],
       ...(cleanStaffPasscode ? { staffPasscodeHash: hashPasscodeServer(cleanStaffPasscode) } : {}),
@@ -614,9 +613,14 @@ router.post('/import', authenticateSuperAdmin, async (req: AuthenticatedRequest,
     const writeErrors: string[] = [];
     const bulkWriter = createBulkWriterWithTracker(writeErrors);
 
-    const cleanConfig = pkgPayload.config && typeof pkgPayload.config === 'object'
+    const rawCleanConfig = pkgPayload.config && typeof pkgPayload.config === 'object'
       ? stripExportMetadata(pkgPayload.config)
-      : { staffLoginMethod: 'passcode', isSiteClosed: false, tagCatalog: [] };
+      : { isSiteClosed: false, tagCatalog: [] };
+    const {
+      staffLoginMethod: _legacyStaffLoginMethod,
+      isOtpDisabled: _legacyIsOtpDisabled,
+      ...cleanConfig
+    } = rawCleanConfig;
 
     const hasImportedCustomPasscode =
       typeof cleanConfig.staffPasscodeHash === 'string' && cleanConfig.staffPasscodeHash.trim().length === 64;
@@ -809,7 +813,7 @@ router.get('/:courseId/export', authenticateSuperAdmin, async (req: Authenticate
       },
       config: configSnap.exists
         ? { id: configSnap.id, _docId: configSnap.id, ...configSnap.data() }
-        : { staffLoginMethod: 'passcode', isSiteClosed: false, tagCatalog: [] },
+        : { isSiteClosed: false, tagCatalog: [] },
       data: data as {
         users: any[];
         exams: any[];
@@ -817,6 +821,7 @@ router.get('/:courseId/export', authenticateSuperAdmin, async (req: Authenticate
         attendance: any[];
         events: any[];
         notes: any[];
+        announcements: any[];
       }
     };
 

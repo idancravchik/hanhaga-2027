@@ -19,6 +19,7 @@ export interface CoursePaths {
   EXAMS: string;
   GRADES: string;
   NOTES: string;
+  ANNOUNCEMENTS: string;
 }
 
 export function getCoursePaths(courseId: string): CoursePaths {
@@ -30,7 +31,8 @@ export function getCoursePaths(courseId: string): CoursePaths {
     ATTENDANCE: `courses/${courseId}/attendance`,
     EXAMS: `courses/${courseId}/exams`,
     GRADES: `courses/${courseId}/grades`,
-    NOTES: `courses/${courseId}/notes`
+    NOTES: `courses/${courseId}/notes`,
+    ANNOUNCEMENTS: `courses/${courseId}/announcements`
   };
 }
 

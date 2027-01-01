@@ -384,11 +384,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                         setSessionProfile({ ...profile, role: (data.role || 'student') });
                     }
                 } else {
-                    const bootstrapPhone = normalizePhone(import.meta.env.VITE_ADMIN_BOOTSTRAP_PHONE || '');
-                    if (!bootstrapPhone || normPhone !== bootstrapPhone) {
-                        console.warn('[SECURITY] Forged staff profile detected! Clearing session.');
-                        setSessionProfile(null);
-                    }
+                    console.warn('[SECURITY] Forged staff profile detected! Clearing session.');
+                    setSessionProfile(null);
                 }
             } catch (err) {
                 console.warn('Role verification check failed:', err);
@@ -588,30 +585,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 }
             } catch (err) {
                 console.warn('Direct staff lookup error:', err);
-            }
-        }
-
-        // Bootstrap Admin Fallback
-        const bootstrapName = import.meta.env.VITE_ADMIN_BOOTSTRAP_NAME;
-        const bootstrapPhone = normalizePhone(import.meta.env.VITE_ADMIN_BOOTSTRAP_PHONE || '');
-
-        if (!found && bootstrapPhone && normPhone === bootstrapPhone && bootstrapName) {
-            if (matchesStaffName(normName, bootstrapName)) {
-                const masterAdmin: UserProfile = {
-                    id: normPhone,
-                    name: bootstrapName,
-                    fullName: bootstrapName,
-                    phone: normPhone,
-                    role: 'admin',
-                    school: 'מנהלה',
-                    tags: []
-                };
-                await ensureAuth();
-                if (!auth.currentUser) {
-                    return { success: false, message: 'שגיאה בחיבור לשירות האימות. נסה שוב או רענן את העמוד.' };
-                }
-                setSessionProfile(masterAdmin, passcode);
-                return { success: true };
             }
         }
 

@@ -36,9 +36,7 @@ export interface CoursePackageCourse {
 
 export interface CoursePackageConfig {
     id?: string;
-    staffLoginMethod?: 'otp' | 'passcode';
     isSiteClosed?: boolean;
-    isOtpDisabled?: boolean;
     isMixedAssessment?: boolean;
     tagCatalog?: TagCatalogItem[];
     [key: string]: unknown;
@@ -52,6 +50,7 @@ export interface CoursePackageData {
     events: Array<Record<string, unknown>>;
     notes: Array<Record<string, unknown>>;
     bulletin_boards?: Array<Record<string, unknown>>;
+    announcements?: Array<Record<string, unknown>>;
 }
 
 export interface CoursePackage {
@@ -87,7 +86,6 @@ export interface EventTemplate {
 export interface MasterTemplatesMetadata {
     tagCatalog?: TagCatalogItem[];
     defaultLogoUrl?: string;
-    staffLoginMethod?: 'otp' | 'passcode';
     [key: string]: unknown;
 }
 

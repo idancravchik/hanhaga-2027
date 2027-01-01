@@ -5,9 +5,11 @@ import { useCourse } from '../context/CourseContext';
 import { StudentGradesView } from '../components/exams/StudentGradesView';
 import { StudentScheduleView } from '../components/events/StudentScheduleView';
 import { MobileBottomNav } from '../components/navigation/MobileBottomNav';
+import { AnnouncementBoard } from '../components/announcements/AnnouncementBoard';
 import { UserProfile, UserTag } from '../types/user';
 import { Exam, GradeRecord } from '../types/exam';
 import { CourseEvent, AttendanceMap } from '../types/event';
+import { CourseAnnouncement } from '../types/announcement';
 
 export interface StudentViewProps {
     profile: UserProfile | null;
@@ -15,13 +17,19 @@ export interface StudentViewProps {
     grades: Record<string, GradeRecord>;
     attendance: AttendanceMap;
     eventsList: CourseEvent[];
+    announcements?: CourseAnnouncement[];
     setView: (view: string) => void;
 }
 
-export default function StudentView({ profile, exams, grades, attendance, eventsList, setView }: StudentViewProps) {
+export default function StudentView({ profile, exams, grades, attendance, eventsList, announcements = [], setView }: StudentViewProps) {
     const { currentCourse } = useCourse();
     const courseName = currentCourse?.name || 'קורס הנהגה';
     const courseLogo = currentCourse?.logoUrl || '/logo.png';
+
+    const studentAnnouncements = useMemo(
+        () => (announcements || []).filter((a) => a.audience === 'all' || a.audience === 'students'),
+        [announcements]
+    );
 
     const [selectedExam, setSelectedExamInternal] = useState<Exam | null>(null);
     const [mobileTab, setMobileTab] = useState<'all' | 'schedule' | 'grades'>('all');
@@ -131,6 +139,17 @@ export default function StudentView({ profile, exams, grades, attendance, events
                     <button onClick={() => setView('login')} title="התנתקות" aria-label="התנתקות מהמערכת" className="bg-[#f1f3f4] hover:bg-[#e8eaed] p-2.5 rounded-full text-[#3c4043] transition-all"><UserCircle size={22} aria-hidden="true" /></button>
                 </div>
             </header>
+
+            {mobileTab === 'all' && studentAnnouncements.length > 0 && (
+                <div className="mb-4 sm:mb-6">
+                    <AnnouncementBoard
+                        announcements={studentAnnouncements}
+                        defaultVisibleCount={3}
+                        showEmptyState={false}
+                        showAudienceBadge
+                    />
+                </div>
+            )}
 
             {(mobileTab === 'all' || mobileTab === 'schedule') && (
                 <div className="mb-6">

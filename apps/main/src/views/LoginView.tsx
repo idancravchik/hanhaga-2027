@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Loader2, KeyRound, UserCheck, Shield } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useCourse } from '@/context/CourseContext';
 import { UserProfile } from '@/types/user';
+import { CourseAnnouncement } from '@/types/announcement';
+import { AnnouncementBoard } from '@/components/announcements/AnnouncementBoard';
 
 interface LoginViewProps {
     usersList: UserProfile[];
@@ -10,18 +12,24 @@ interface LoginViewProps {
         isSiteClosed?: boolean;
         staffPasscodeHash?: string;
     };
+    announcements?: CourseAnnouncement[];
     showToast: (message: string, type?: 'success' | 'error') => void;
     onLoginSuccess?: () => void;
 }
 
 type LoginTab = 'student' | 'staff';
 
-export const LoginView: React.FC<LoginViewProps> = ({ usersList, siteSettings, showToast, onLoginSuccess }) => {
+export const LoginView: React.FC<LoginViewProps> = ({ usersList, siteSettings, announcements = [], showToast, onLoginSuccess }) => {
     const { loginStudent, loginStaffWithStaticPasscode } = useAuth();
     const { currentCourse } = useCourse();
 
     const courseName = currentCourse?.name || 'קורס הנהגה';
     const courseLogo = currentCourse?.logoUrl || '/logo.png';
+
+    const publicAnnouncements = useMemo(
+        () => (announcements || []).filter((a) => a.audience === 'all'),
+        [announcements]
+    );
 
     const [tab, setTab] = useState<LoginTab>('student');
 
@@ -71,7 +79,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ usersList, siteSettings, s
 
     return (
         <div className="flex flex-col items-center justify-center min-h-screen p-3 sm:p-6 bg-transparent" dir="rtl">
-            <div className="bg-white p-5 sm:p-10 rounded-[24px] border border-[#dadce0] w-full max-w-md text-right relative transition-all shadow-sm">
+            <div className="w-full max-w-md space-y-4">
+                <AnnouncementBoard
+                    announcements={publicAnnouncements}
+                    compact
+                    defaultVisibleCount={2}
+                    showEmptyState={false}
+                />
+
+                <div className="bg-white p-5 sm:p-10 rounded-[24px] border border-[#dadce0] w-full text-right relative transition-all shadow-sm">
                 {/* Logo & Title */}
                 <div className="flex justify-center mb-4">
                     <img src={courseLogo} className="w-16 h-16 sm:w-20 sm:h-20 object-contain rounded-xl" alt={courseName} />
@@ -206,6 +222,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ usersList, siteSettings, s
                     <span className="text-[12px] text-[#5f6368] font-normal tracking-wide">
                         גרסה {__APP_VERSION__} • {currentCourse?.name || 'קורס הנהגה'}
                     </span>
+                </div>
                 </div>
             </div>
         </div>

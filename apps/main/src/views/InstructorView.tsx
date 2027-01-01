@@ -7,9 +7,11 @@ import { db, auth } from '../config/firebase';
 import { courseItemDocRef } from '../config/paths';
 import { useCourse } from '../context/CourseContext';
 import { MobileBottomNav } from '../components/navigation/MobileBottomNav';
+import { AnnouncementBoard } from '../components/announcements/AnnouncementBoard';
 import { UserProfile, UserTag } from '../types/user';
 import { Exam, GradeRecord } from '../types/exam';
 import { CourseEvent, AttendanceMap } from '../types/event';
+import { CourseAnnouncement } from '../types/announcement';
 
 const StudentProfileModal = React.lazy(() => import('../components/users/StudentProfileModal').then(m => ({ default: m.StudentProfileModal })));
 const AttendanceReportTable = React.lazy(() => import('../components/events/AttendanceReportTable').then(m => ({ default: m.AttendanceReportTable })));
@@ -22,6 +24,7 @@ export interface InstructorViewProps {
     attendance: AttendanceMap;
     notes: Record<string, any>;
     eventsList: CourseEvent[];
+    announcements?: CourseAnnouncement[];
     setView: (view: string) => void;
     showToast: (msg: string, type?: 'success' | 'error') => void;
     isMixedAssessment?: boolean;
@@ -35,6 +38,7 @@ export default function InstructorView({
     attendance,
     notes,
     eventsList,
+    announcements = [],
     setView,
     showToast,
     isMixedAssessment = false
@@ -42,6 +46,11 @@ export default function InstructorView({
     const { courseId, currentCourse, isReadOnlyArchive } = useCourse();
     const courseName = currentCourse?.name || 'קורס הנהגה';
     const courseLogo = currentCourse?.logoUrl || '/logo.png';
+
+    const staffAnnouncements = useMemo(
+        () => (announcements || []).filter((a) => a.audience === 'all' || a.audience === 'staff'),
+        [announcements]
+    );
 
     const [instructorSubView, setInstructorSubViewInternal] = useState<'students' | 'meetings'>('students');
     const [selectedExam, setSelectedExamInternal] = useState<Exam | null>(null);
@@ -306,6 +315,17 @@ export default function InstructorView({
                 </div>
                 <button onClick={() => setView('login')} title="התנתקות" className="bg-[#fce8e6] hover:bg-[#fad2cf] p-2.5 rounded-full text-[#d93025] transition-all"><UserCircle size={22} /></button>
             </header>
+
+            {staffAnnouncements.length > 0 && (
+                <div className="mb-4 sm:mb-6">
+                    <AnnouncementBoard
+                        announcements={staffAnnouncements}
+                        defaultVisibleCount={3}
+                        showEmptyState={false}
+                        showAudienceBadge
+                    />
+                </div>
+            )}
 
             {profile?.role !== 'assistant' && (
                 <div className="hidden sm:flex bg-white rounded-full p-1 border border-[#dadce0] mb-4 sm:mb-6 gap-1 overflow-x-auto no-scrollbar shrink-0">

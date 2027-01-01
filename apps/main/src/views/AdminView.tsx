@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
     Users, Plus, GraduationCap,
-    FileText, PieChart, Lock, Unlock, Calendar
+    FileText, PieChart, Lock, Unlock, Calendar, Megaphone
 } from 'lucide-react';
 import { setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../config/firebase';
@@ -9,21 +9,25 @@ import { courseConfigDocRef, courseItemDocRef } from '../config/paths';
 import { useCourse } from '../context/CourseContext';
 import { parseUsersCSV, exportUsersToCSV } from '../utils/csv';
 import { MobileBottomNav } from '../components/navigation/MobileBottomNav';
+import { AnnouncementBoard } from '../components/announcements/AnnouncementBoard';
 import { UserProfile, UserRole } from '../types/user';
 import { Exam, GradeRecord } from '../types/exam';
 import { CourseEvent, AttendanceMap } from '../types/event';
+import { CourseAnnouncement } from '../types/announcement';
 
 import { AdminEventsView } from './admin/AdminEventsView';
 import { AdminAnalyticsView } from './admin/AdminAnalyticsView';
 import { AdminUsersView } from './admin/AdminUsersView';
 import { AdminExamsView } from './admin/AdminExamsView';
 import { AdminReportsView } from './admin/AdminReportsView';
+import { AdminAnnouncementsView } from './admin/AdminAnnouncementsView';
 
 const StudentProfileModal = React.lazy(() => import('../components/users/StudentProfileModal').then(m => ({ default: m.StudentProfileModal })));
 const UserFormModal = React.lazy(() => import('../components/users/UserFormModal').then(m => ({ default: m.UserFormModal })));
 const ExamBuilderModal = React.lazy(() => import('../components/exams/ExamBuilderModal').then(m => ({ default: m.ExamBuilderModal })));
 const GradeEntryModal = React.lazy(() => import('../components/exams/GradeEntryModal').then(m => ({ default: m.GradeEntryModal })));
 const EventBuilderModal = React.lazy(() => import('../components/events/EventBuilderModal').then(m => ({ default: m.EventBuilderModal })));
+const AnnouncementEditorModal = React.lazy(() => import('../components/announcements/AnnouncementEditorModal').then(m => ({ default: m.AnnouncementEditorModal })));
 
 export interface SiteSettings {
     isSiteClosed?: boolean;
@@ -38,6 +42,8 @@ export interface AdminViewProps {
     attendance: AttendanceMap;
     notes: Record<string, any>;
     eventsList?: CourseEvent[];
+    announcements?: CourseAnnouncement[];
+    isSuperAdmin?: boolean;
     deleteUser: (userId: string) => Promise<void> | void;
     setView: (view: string) => void;
     showToast: (message: string, type?: 'success' | 'error') => void;
@@ -46,7 +52,7 @@ export interface AdminViewProps {
     usersLoading?: boolean;
 }
 
-type AdminSubView = 'reports' | 'analytics' | 'users' | 'exams' | 'events';
+type AdminSubView = 'reports' | 'analytics' | 'users' | 'exams' | 'events' | 'announcements';
 
 export default function AdminView({
     profile,
@@ -56,6 +62,8 @@ export default function AdminView({
     attendance,
     notes,
     eventsList = [],
+    announcements = [],
+    isSuperAdmin = false,
     deleteUser,
     setView,
     showToast,
@@ -66,6 +74,7 @@ export default function AdminView({
     const { courseId, currentCourse, isReadOnlyArchive } = useCourse();
     const courseName = currentCourse?.name || 'ניהול קורס';
     const courseLogo = currentCourse?.logoUrl || '/logo.png';
+    const canManageAnnouncements = (profile?.role === 'admin' || Boolean(isSuperAdmin)) && !isReadOnlyArchive;
     const [adminSubView, setAdminSubViewInternal] = useState<AdminSubView>('reports');
     const [selectedStudentProfile, setSelectedStudentProfile] = useState<UserProfile | null>(null);
     const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
@@ -76,6 +85,8 @@ export default function AdminView({
     const [gradeModalStudent, setGradeModalStudent] = useState<UserProfile | null>(null);
     const [isEventModalOpen, setIsEventModalOpen] = useState(false);
     const [eventToEdit, setEventToEdit] = useState<CourseEvent | null>(null);
+    const [isAnnouncementModalOpen, setIsAnnouncementModalOpen] = useState(false);
+    const [announcementToEdit, setAnnouncementToEdit] = useState<CourseAnnouncement | null>(null);
     const [selectedAttendanceEvent, setSelectedAttendanceEvent] = useState<CourseEvent | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -175,8 +186,6 @@ export default function AdminView({
         return { total, schools, attByMeeting, groupGrades };
     }, [usersList, attendance, grades, exams, attendanceEvents]);
 
-    const isIdan = profile?.name?.trim() === "עידן קרבצ'יק";
-
     const handleImportCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
         if (isReadOnlyArchive || !courseId) {
             showToast('הקורס במצב ארכיון לקריאה בלבד — לא ניתן לייבא משתמשים', 'error');
@@ -230,21 +239,19 @@ export default function AdminView({
                     </div>
                 </div>
                 <div className="flex items-center gap-2 self-end sm:self-auto flex-wrap">
-                    {!isReadOnlyArchive && (isIdan || profile?.role === 'admin') && (
-                        <>
-                            <button
-                                onClick={async () => {
-                                    if (!courseId || isReadOnlyArchive) return;
-                                    const isClosed = !siteSettings?.isSiteClosed;
-                                    await setDoc(courseConfigDocRef(db, courseId), { isSiteClosed: isClosed }, { merge: true });
-                                    showToast(isClosed ? "האתר נסגר כעת למשתמשים" : "האתר נפתח מחדש למשתמשים", isClosed ? "error" : "success");
-                                }}
-                                className={`h-9 px-3 rounded-full transition-colors border cursor-pointer ${siteSettings?.isSiteClosed ? 'bg-[#fce8e6] text-[#991b1b] border-[#fce8e6]' : 'bg-[#f8f9fa] text-[#3c4043] border-[#dadce0] hover:text-[#202124]'}`}
-                                title={siteSettings?.isSiteClosed ? 'פתח אתר' : 'נעילת אתר חירום למשתמשים'}
-                            >
-                                {siteSettings?.isSiteClosed ? <Lock size={16} /> : <Unlock size={16} />}
-                            </button>
-                        </>
+                    {!isReadOnlyArchive && profile?.role === 'admin' && (
+                        <button
+                            onClick={async () => {
+                                if (!courseId || isReadOnlyArchive) return;
+                                const isClosed = !siteSettings?.isSiteClosed;
+                                await setDoc(courseConfigDocRef(db, courseId), { isSiteClosed: isClosed }, { merge: true });
+                                showToast(isClosed ? "האתר נסגר כעת למשתמשים" : "האתר נפתח מחדש למשתמשים", isClosed ? "error" : "success");
+                            }}
+                            className={`h-9 px-3 rounded-full transition-colors border cursor-pointer ${siteSettings?.isSiteClosed ? 'bg-[#fce8e6] text-[#991b1b] border-[#fce8e6]' : 'bg-[#f8f9fa] text-[#3c4043] border-[#dadce0] hover:text-[#202124]'}`}
+                            title={siteSettings?.isSiteClosed ? 'פתח אתר' : 'נעילת אתר חירום למשתמשים'}
+                        >
+                            {siteSettings?.isSiteClosed ? <Lock size={16} /> : <Unlock size={16} />}
+                        </button>
                     )}
                     <button onClick={() => setView('login')} className="h-9 px-4 rounded-full text-[#991b1b] font-semibold bg-[#fee2e2] hover:bg-[#fecaca] transition-colors text-[13px] cursor-pointer">התנתק</button>
                 </div>
@@ -257,9 +264,66 @@ export default function AdminView({
                 <button onClick={() => setAdminSubView('users')} className={`flex-1 min-w-[85px] py-2 px-2.5 rounded-full font-medium text-[13px] sm:text-[14px] whitespace-nowrap transition-all cursor-pointer ${adminSubView === 'users' ? 'bg-[#1a73e8] text-white' : 'text-[#3c4043] hover:text-[#202124]'}`}>משתמשים</button>
                 <button onClick={() => setAdminSubView('exams')} className={`flex-1 min-w-[85px] py-2 px-2.5 rounded-full font-medium text-[13px] sm:text-[14px] whitespace-nowrap transition-all cursor-pointer ${adminSubView === 'exams' ? 'bg-[#1a73e8] text-white' : 'text-[#3c4043] hover:text-[#202124]'}`}>מבחנים</button>
                 <button onClick={() => setAdminSubView('events')} className={`flex-1 min-w-[85px] py-2 px-2.5 rounded-full font-medium text-[13px] sm:text-[14px] whitespace-nowrap transition-all cursor-pointer ${adminSubView === 'events' ? 'bg-[#1a73e8] text-white' : 'text-[#3c4043] hover:text-[#202124]'}`}>לוח אירועים</button>
+                <button onClick={() => setAdminSubView('announcements')} className={`flex-1 min-w-[95px] py-2 px-2.5 rounded-full font-medium text-[13px] sm:text-[14px] whitespace-nowrap transition-all cursor-pointer ${adminSubView === 'announcements' ? 'bg-[#1a73e8] text-white' : 'text-[#3c4043] hover:text-[#202124]'}`}>לוח מודעות</button>
             </div>
 
+            {adminSubView !== 'announcements' && announcements.length > 0 && (
+                <AnnouncementBoard
+                    announcements={announcements}
+                    compact
+                    defaultVisibleCount={2}
+                    showAudienceBadge
+                    showEmptyState={false}
+                    canManage={canManageAnnouncements}
+                    onAdd={
+                        canManageAnnouncements
+                            ? () => {
+                                  setAnnouncementToEdit(null);
+                                  setIsAnnouncementModalOpen(true);
+                              }
+                            : undefined
+                    }
+                    onOpenManager={() => setAdminSubView('announcements')}
+                />
+            )}
+
             {/* SubView Contents */}
+            {adminSubView === 'announcements' && (
+                <AdminAnnouncementsView
+                    announcements={announcements}
+                    canManage={canManageAnnouncements}
+                    onOpenAdd={() => {
+                        if (!canManageAnnouncements) {
+                            showToast('אין הרשאה להוספת מודעות במצב זה', 'error');
+                            return;
+                        }
+                        setAnnouncementToEdit(null);
+                        setIsAnnouncementModalOpen(true);
+                    }}
+                    onEdit={(item) => {
+                        if (!canManageAnnouncements) {
+                            showToast('אין הרשאה לעריכת מודעות במצב זה', 'error');
+                            return;
+                        }
+                        setAnnouncementToEdit(item);
+                        setIsAnnouncementModalOpen(true);
+                    }}
+                    onDelete={async (item) => {
+                        if (!canManageAnnouncements || !courseId) {
+                            showToast('אין הרשאה למחיקת מודעות במצב זה', 'error');
+                            return;
+                        }
+                        try {
+                            await deleteDoc(courseItemDocRef(db, courseId, 'announcements', item.id));
+                            showToast('המודעה נמחקה בהצלחה');
+                        } catch (err: any) {
+                            console.error('Delete announcement error:', err);
+                            showToast(`שגיאה במחיקת המודעה: ${err?.message || err}`, 'error');
+                        }
+                    }}
+                />
+            )}
+
             {adminSubView === 'events' && (
                 <AdminEventsView
                     eventsList={eventsList}
@@ -453,6 +517,15 @@ export default function AdminView({
                         showToast={showToast}
                     />
                 )}
+
+                {isAnnouncementModalOpen && (
+                    <AnnouncementEditorModal
+                        announcementToEdit={announcementToEdit}
+                        currentProfile={profile}
+                        onClose={() => { setIsAnnouncementModalOpen(false); setAnnouncementToEdit(null); }}
+                        showToast={showToast}
+                    />
+                )}
             </React.Suspense>
 
             {/* Version Footer */}
@@ -468,6 +541,7 @@ export default function AdminView({
                     { id: 'users', label: 'משתמשים', icon: Users, onClick: () => setAdminSubView('users'), active: adminSubView === 'users' },
                     { id: 'exams', label: 'מבחנים', icon: GraduationCap, onClick: () => setAdminSubView('exams'), active: adminSubView === 'exams' },
                     { id: 'events', label: 'אירועים', icon: Calendar, onClick: () => setAdminSubView('events'), active: adminSubView === 'events' },
+                    { id: 'announcements', label: 'מודעות', icon: Megaphone, onClick: () => setAdminSubView('announcements'), active: adminSubView === 'announcements' },
                 ]}
             />
         </div>

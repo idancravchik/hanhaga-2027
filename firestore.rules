@@ -27,9 +27,8 @@ service cloud.firestore {
     //
     // Subcollection: courses/{courseId}/config/{configDoc}
     //   Fields (optional): isSiteClosed (bool), isMixedAssessment (bool),
-    //     isOtpDisabled (bool), updatedAt (timestamp|string), id (string <= 100),
-    //     staffPasscodeHash (string <= 256), staffLoginMethod (string <= 50),
-    //     tagCatalog (list <= 100). Max 20 keys.
+    //     updatedAt (timestamp|string), id (string <= 100),
+    //     staffPasscodeHash (string <= 256), tagCatalog (list <= 100). Max 20 keys.
     //
     // Subcollection: courses/{courseId}/users/{userId}
     //   Fields: name (string 1..120, required), phone (string 8..20, required),
@@ -58,6 +57,18 @@ service cloud.firestore {
     //
     // Subcollection: courses/{courseId}/notes/{studentId}
     //   Internal staff notes only. Max 30 keys.
+    //
+    // Subcollection: courses/{courseId}/announcements/{announcementId}
+    //   Required fields: id (string 1..100, must match announcementId on create, immutable),
+    //     title (string 1..160), content (string 1..4000),
+    //     audience (string enum: 'all' | 'students' | 'staff'),
+    //     authorName (string 1..120, immutable),
+    //     createdAt (server timestamp == request.time on create, immutable),
+    //     updatedAt (server timestamp == request.time on create and update).
+    //   Optional field: updatedByName (string 1..120, allowed on update only).
+    //   Note: authorId is intentionally omitted because request.auth.uid is the user's
+    //     normalized phone number and public/student-readable announcements must never
+    //     expose phone PII. All writes require isCourseActive(courseId).
     //
     // ===============================================================
 
@@ -113,6 +124,11 @@ service cloud.firestore {
       return !(field in data) || data[field] is bool;
     }
 
+    function isValidTimestampOrString(value) {
+      return value is timestamp ||
+        (value is string && value.size() >= 1 && value.size() <= 64);
+    }
+
     function isValidOptionalTimestampOrString(data, field) {
       return !(field in data) ||
         data[field] is timestamp ||
@@ -131,11 +147,9 @@ service cloud.firestore {
       return data.keys().size() <= 20 &&
         isValidOptionalBool(data, 'isSiteClosed') &&
         isValidOptionalBool(data, 'isMixedAssessment') &&
-        isValidOptionalBool(data, 'isOtpDisabled') &&
         isValidOptionalTimestampOrString(data, 'updatedAt') &&
         isValidOptionalString(data, 'id', 1, 100) &&
         isValidOptionalString(data, 'staffPasscodeHash', 0, 256) &&
-        isValidOptionalString(data, 'staffLoginMethod', 0, 50) &&
         isValidOptionalList(data, 'tagCatalog', 100);
     }
 
@@ -192,6 +206,19 @@ service cloud.firestore {
     function isValidNote(data) {
       return data.keys().size() <= 30 &&
         isValidOptionalTimestampOrString(data, 'updatedAt');
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['id', 'title', 'content', 'audience', 'authorName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'content', 'audience', 'authorName', 'createdAt', 'updatedAt', 'updatedByName']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 100 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 4000 &&
+        data.audience in ['all', 'students', 'staff'] &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        isValidTimestampOrString(data.createdAt) &&
+        isValidTimestampOrString(data.updatedAt) &&
+        isValidOptionalString(data, 'updatedByName', 1, 120);
     }
 
     // ===============================================================
@@ -301,6 +328,32 @@ service cloud.firestore {
         allow create, update: if (isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId))) &&
           isValidNote(request.resource.data);
         allow delete: if isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId));
+      }
+
+      // Per-Course Shared Bulletin Board Announcements
+      // Note: audience == 'all' is intentionally readable before login on active courses (LoginView).
+      match /announcements/{announcementId} {
+        allow read: if isSuperAdmin() || (
+          isCourseActive(courseId) && (
+            resource.data.audience == 'all' ||
+            isAdmin(courseId) ||
+            (isStaff(courseId) && resource.data.audience in ['all', 'staff']) ||
+            (hasCourseAccess(courseId) && request.auth.token.get('role', '') == 'student' && resource.data.audience in ['all', 'students'])
+          )
+        );
+        allow create: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isAdmin(courseId)) &&
+          isValidAnnouncement(request.resource.data) &&
+          request.resource.data.id == announcementId &&
+          !('updatedByName' in request.resource.data) &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.updatedAt == request.time;
+        allow update: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isAdmin(courseId)) &&
+          isValidAnnouncement(request.resource.data) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'authorName', 'createdAt']) &&
+          request.resource.data.updatedAt == request.time;
+        allow delete: if isCourseActive(courseId) && (isSuperAdmin() || isAdmin(courseId));
       }
     }
 

@@ -122,23 +122,6 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       }
     }
 
-    // Bootstrap Admin Fallback
-    const bootstrapPhone = normalizePhoneServer(process.env.ADMIN_BOOTSTRAP_PHONE);
-    const bootstrapName = process.env.ADMIN_BOOTSTRAP_NAME;
-    if (!data && mode === 'staff' && bootstrapPhone && normPhone === bootstrapPhone && bootstrapName) {
-      if (matchesStaffNameServer(normName, bootstrapName)) {
-        data = {
-          id: normPhone,
-          phone: normPhone,
-          name: bootstrapName,
-          fullName: bootstrapName,
-          role: 'admin',
-          school: 'מנהלה',
-          tags: []
-        };
-      }
-    }
-
     if (!data) {
       sendError(res, 401, 'UNAUTHORIZED', 'פרטי ההתחברות שגויים או שאינם מורשים בכרטיסייה זו');
       return;

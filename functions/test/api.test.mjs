@@ -42,13 +42,13 @@ const matchesStaffName = (inputName, registeredName) => {
 
 describe('Portal Auth, Security & Service Worker Regression Tests', () => {
   test('SEC-HIGH-01: matchesStaffName rejects single-character and partial substring matches', () => {
-    const registered = "עידן קרבצ'יק";
-    assert.equal(matchesStaffName('ע', registered), false, 'Single character must not match');
-    assert.equal(matchesStaffName('עיד', registered), false, 'Partial word substring must not match');
+    const registered = "דניאל צ'רני";
+    assert.equal(matchesStaffName('ד', registered), false, 'Single character must not match');
+    assert.equal(matchesStaffName('דני', registered), false, 'Partial word substring must not match');
     assert.equal(matchesStaffName('', registered), false, 'Empty input must not match');
-    assert.equal(matchesStaffName('עידן', registered), true, 'Exact first name word must match for live staff convenience');
-    assert.equal(matchesStaffName("עידן קרבצ'יק", registered), true, 'Exact full name must match');
-    assert.equal(matchesStaffName('  עידן   קרבצ׳יק ', registered), true, 'Normalized whitespace/geresh must match');
+    assert.equal(matchesStaffName('דניאל', registered), true, 'Exact first name word must match for live staff convenience');
+    assert.equal(matchesStaffName("דניאל צ'רני", registered), true, 'Exact full name must match');
+    assert.equal(matchesStaffName('  דניאל   צ׳רני ', registered), true, 'Normalized whitespace/geresh must match');
   });
 
   test('FUNC-LOW-01: Phone normalization handles Israeli formats and enforces 9-10 digit bounds', () => {
@@ -62,14 +62,16 @@ describe('Portal Auth, Security & Service Worker Regression Tests', () => {
     assert.equal(tooLong.length >= 9 && tooLong.length <= 10, false);
   });
 
-  test('SEC-CRIT-01: firestore.rules scopes appId, blocks system collections, and validates user roles', () => {
+  test('SEC-CRIT-01: firestore.rules scopes courseId, blocks system collections, and removes OTP config fields', () => {
     const rulesContent = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
     const mainRulesContent = fs.readFileSync(path.join(rootDir, 'apps', 'main', 'firestore.rules'), 'utf8');
 
     assert.equal(rulesContent, mainRulesContent, 'Root and apps/main firestore.rules must stay in sync');
-    assert.ok(rulesContent.includes('function isStaff(appId)'), 'isStaff must parameterize appId');
-    assert.ok(rulesContent.includes('function isAdmin(appId)'), 'isAdmin must parameterize appId');
+    assert.ok(rulesContent.includes('function isStaff(courseId)'), 'isStaff must parameterize courseId');
+    assert.ok(rulesContent.includes('function isAdmin(courseId)'), 'isAdmin must parameterize courseId');
     assert.ok(rulesContent.includes('system_api_keys'), 'system_api_keys must be explicitly locked down');
+    assert.equal(rulesContent.includes('isOtpDisabled'), false, 'firestore.rules must not contain isOtpDisabled');
+    assert.equal(rulesContent.includes('staffLoginMethod'), false, 'firestore.rules must not contain staffLoginMethod');
   });
 
   test('SEC-MED-02: firebase.json configures mandatory HTTP security and cache headers', () => {
@@ -144,6 +146,32 @@ describe('Portal Auth, Security & Service Worker Regression Tests', () => {
     const functionsIndex = fs.readFileSync(path.join(rootDir, 'functions', 'src', 'index.ts'), 'utf8');
     for (const removedRouter of ['studentsRouter', 'eventsRouter', 'attendanceRouter', 'examsRouter', 'gradesRouter', 'reportsRouter']) {
       assert.equal(functionsIndex.includes(removedRouter), false, `functions/src/index.ts must not mount ${removedRouter}`);
+    }
+  });
+
+  test('CLEANUP-02: OTP toggles/fields and phone-based legacy admin references are completely removed', () => {
+    const filesToCheck = [
+      'apps/main/src/context/AuthContext.tsx',
+      'apps/main/src/views/AdminView.tsx',
+      'apps/main/src/views/LoginView.tsx',
+      'apps/main/src/App.tsx',
+      'functions/src/routes/auth.ts',
+    ];
+    const forbiddenTerms = [
+      '0507117791',
+      "עידן קרבצ'יק",
+      'isIdan',
+      'ADMIN_BOOTSTRAP_PHONE',
+      'VITE_ADMIN_BOOTSTRAP_PHONE',
+      'staffLoginMethod',
+      'isOtpDisabled',
+    ];
+
+    for (const relPath of filesToCheck) {
+      const content = fs.readFileSync(path.join(rootDir, relPath), 'utf8');
+      for (const term of forbiddenTerms) {
+        assert.equal(content.includes(term), false, `${relPath} must not contain "${term}"`);
+      }
     }
   });
 });

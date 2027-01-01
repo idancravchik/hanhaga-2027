@@ -54,6 +54,7 @@ const DEFAULT_COLLECTIONS = [
   'grades',
   'attendance',
   'bulletin_boards',
+  'announcements',
   'events',
   'notes'
 ];
@@ -313,7 +314,7 @@ async function runMultiCourseBackup(token, courseDocs, now, timestamp) {
         status: courseMeta.status || 'active',
         createdAt: courseMeta.createdAt || courseMeta._createTime || now.toISOString()
       },
-      config: configDoc || { staffLoginMethod: 'passcode', isSiteClosed: false },
+      config: configDoc || { isSiteClosed: false },
       data: packageData
     };
     const pkgInfo = writePortablePackage(packagesDir, slug, pkgPayload);
@@ -385,7 +386,7 @@ async function runLegacyBackup(token, now, timestamp) {
       status: 'inactive',
       createdAt: configDoc?._createTime || now.toISOString()
     },
-    config: configDoc || { staffLoginMethod: 'passcode', isSiteClosed: false },
+    config: configDoc || { isSiteClosed: false },
     data: packageData
   });
   manifest.packages.push(pkgInfo);

@@ -3,7 +3,7 @@
  * scripts/setup-course-hanhaga.mjs
  *
  * One-shot / idempotent infrastructure migration script for `course-hanhaga`:
- * 1. Deletes legacy test docs at `users/0507117791` and `users/0586060670`.
+ * 1. Optionally deletes legacy test docs from root `/users` when `--delete-ids=...` is provided.
  * 2. Imports `backups/packages/hanhaga-2026.hanhaga.json` -> `/courses/hanhaga-2026/...`
  * 3. Imports `backups/packages/hashlama-2026.hanhaga.json` -> `/courses/hashlama-2026/...`
  * 4. Seeds `/templates/metadata`, `/templates/exam_templates`, and `/templates/event_templates`.
@@ -220,9 +220,23 @@ async function countCollectionDocs(token, collectionPath) {
   return total;
 }
 
+function getDeleteIdsArg() {
+  const raw = process.argv.find((arg) => arg.startsWith('--delete-ids='));
+  if (!raw) return [];
+  return raw
+    .slice('--delete-ids='.length)
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+}
+
 async function deleteLegacyTestUsers(token) {
-  const legacyIds = ['0507117791', '0586060670'];
-  console.log('\n🧹 Step 1: Removing legacy test docs from root /users...');
+  const legacyIds = getDeleteIdsArg();
+  if (legacyIds.length === 0) {
+    console.log('\n🧹 Step 1: No --delete-ids provided; skipping root /users cleanup.');
+    return;
+  }
+  console.log('\n🧹 Step 1: Removing specified legacy docs from root /users...');
   const writes = [];
   for (const id of legacyIds) {
     const existing = await fetchDoc(token, `users/${id}`);
@@ -230,7 +244,7 @@ async function deleteLegacyTestUsers(token) {
     writes.push({ delete: `${DOC_PREFIX}/users/${id}` });
   }
   await commitWrites(token, writes);
-  console.log('   ✅ Legacy test docs cleanup committed.');
+  console.log('   ✅ Specified legacy docs cleanup committed.');
 }
 
 function loadPackage(fileName) {
@@ -274,11 +288,17 @@ async function importCoursePackage(token, pkg, targetMeta) {
   });
 
   // 2. Course config/settings document
-  const { _docId: _cfgDocId, _createTime: _cfgCt, _updateTime: _cfgUt, id: _cfgId, ...rawConfig } =
-    pkg?.config || {};
+  const {
+    _docId: _cfgDocId,
+    _createTime: _cfgCt,
+    _updateTime: _cfgUt,
+    id: _cfgId,
+    staffLoginMethod: _legacyStaffLoginMethod,
+    isOtpDisabled: _legacyIsOtpDisabled,
+    ...rawConfig
+  } = pkg?.config || {};
   const settingsDoc = {
     id: 'settings',
-    staffLoginMethod: rawConfig.staffLoginMethod || 'passcode',
     isSiteClosed: Boolean(rawConfig.isSiteClosed),
     ...rawConfig,
     tagCatalog: Array.isArray(rawConfig.tagCatalog) && rawConfig.tagCatalog.length > 0
@@ -325,7 +345,6 @@ async function seedTemplates(token, hanhagaPkg) {
   const metadataDoc = {
     tagCatalog: DEFAULT_TAG_CATALOG,
     defaultLogoUrl: '/logo.png',
-    staffLoginMethod: 'passcode',
     updatedAt: nowIso
   };
 
@@ -396,14 +415,17 @@ async function seedTemplates(token, hanhagaPkg) {
 async function verifyMigration(token, coursesToVerify) {
   console.log('\n🔍 Step 5: Verifying migration in Firestore (`course-hanhaga`)...');
 
-  // Verify legacy test docs are gone
-  for (const id of ['0507117791', '0586060670']) {
+  // Verify any specified legacy docs are gone
+  const legacyIds = getDeleteIdsArg();
+  for (const id of legacyIds) {
     const doc = await fetchDoc(token, `users/${id}`);
     if (doc) {
       throw new Error(`Verification failed: legacy doc users/${id} still exists!`);
     }
   }
-  console.log('   ✅ Legacy test users/0507117791 and users/0586060670 confirmed deleted.');
+  if (legacyIds.length > 0) {
+    console.log(`   ✅ Specified legacy docs (${legacyIds.join(', ')}) confirmed deleted.`);
+  }
 
   const report = {};
   for (const { slug, expectedCounts } of coursesToVerify) {
