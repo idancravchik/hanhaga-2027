@@ -17,6 +17,7 @@ const COURSE_COLLECTIONS = [
   'users',
   'exams',
   'grades',
+  'grade_feedback',
   'attendance',
   'events',
   'notes',
@@ -265,12 +266,14 @@ router.get('/', authenticateSuperAdmin, async (req: AuthenticatedRequest, res: R
         const data = docSnap.data() || {};
         const paths = getCoursePaths(courseId);
 
-        const [usersCountSnap, examsCountSnap, eventsCountSnap] = await Promise.all([
+        const [usersCountSnap, examsCountSnap, eventsCountSnap, secretsSnap] = await Promise.all([
           db.collection(paths.USERS).count().get(),
           db.collection(paths.EXAMS).count().get(),
-          db.collection(paths.EVENTS).count().get()
+          db.collection(paths.EVENTS).count().get(),
+          db.doc(paths.CONFIG_SECRETS).get()
         ]);
 
+        const secretsData = secretsSnap.exists ? (secretsSnap.data() || {}) : {};
         const usersCount = usersCountSnap.data().count;
         const examsCount = examsCountSnap.data().count;
         const eventsCount = eventsCountSnap.data().count;
@@ -278,8 +281,12 @@ router.get('/', authenticateSuperAdmin, async (req: AuthenticatedRequest, res: R
         return {
           ...toPublicCourseMeta(courseId, data),
           updatedAt: data.updatedAt || null,
-          clonedFromCourseId: data.clonedFromCourseId || null,
-          hasCustomStaffPasscode: Boolean(data.hasCustomStaffPasscode),
+          clonedFromCourseId: secretsData.clonedFromCourseId || data.clonedFromCourseId || null,
+          hasCustomStaffPasscode: Boolean(
+            secretsData.staffPasscodeHash ||
+              secretsData.hasCustomStaffPasscode ||
+              data.hasCustomStaffPasscode
+          ),
           usersCount,
           examsCount,
           eventsCount,
@@ -341,9 +348,18 @@ router.post('/', authenticateSuperAdmin, async (req: AuthenticatedRequest, res: 
       isSiteClosed: false,
       isMixedAssessment: false,
       tagCatalog: [],
-      ...(cleanStaffPasscode ? { staffPasscodeHash: hashPasscodeServer(cleanStaffPasscode) } : {}),
       updatedAt: nowIso
     };
+    const secretConfigDoc: Record<string, any> = {
+      hasCustomStaffPasscode: Boolean(cleanStaffPasscode),
+      updatedAt: nowIso
+    };
+    if (cleanStaffPasscode) {
+      secretConfigDoc.staffPasscodeHash = hashPasscodeServer(cleanStaffPasscode);
+    }
+    if (sourceMode === 'clone' && sourceCourseId) {
+      secretConfigDoc.clonedFromCourseId = sourceCourseId.trim();
+    }
 
     const writeErrors: string[] = [];
     const bulkWriter = createBulkWriterWithTracker(writeErrors);
@@ -505,16 +521,13 @@ router.post('/', authenticateSuperAdmin, async (req: AuthenticatedRequest, res: 
       name,
       logoUrl,
       status: initialStatus,
-      hasCustomStaffPasscode: Boolean(cleanStaffPasscode),
       createdAt: nowIso,
       updatedAt: nowIso
     };
-    if (sourceMode === 'clone' && sourceCourseId) {
-      courseMetaDoc.clonedFromCourseId = sourceCourseId.trim();
-    }
 
     bulkWriter.set(db.doc(targetPaths.META), courseMetaDoc);
     bulkWriter.set(db.doc(targetPaths.CONFIG), configSettings);
+    bulkWriter.set(db.doc(targetPaths.CONFIG_SECRETS), secretConfigDoc);
 
     await bulkWriter.close();
 
@@ -535,8 +548,8 @@ router.post('/', authenticateSuperAdmin, async (req: AuthenticatedRequest, res: 
       {
         ...toPublicCourseMeta(slug, courseMetaDoc),
         updatedAt: nowIso,
-        clonedFromCourseId: courseMetaDoc.clonedFromCourseId || null,
-        hasCustomStaffPasscode: Boolean(courseMetaDoc.hasCustomStaffPasscode),
+        clonedFromCourseId: secretConfigDoc.clonedFromCourseId || null,
+        hasCustomStaffPasscode: Boolean(secretConfigDoc.hasCustomStaffPasscode),
         usersCount: usersWritten,
         examsCount: examsCopied,
         eventsCount: eventsCopied,
@@ -619,11 +632,12 @@ router.post('/import', authenticateSuperAdmin, async (req: AuthenticatedRequest,
     const {
       staffLoginMethod: _legacyStaffLoginMethod,
       isOtpDisabled: _legacyIsOtpDisabled,
-      ...cleanConfig
+      staffPasscodeHash: importedPasscodeHash,
+      ...publicConfigRest
     } = rawCleanConfig;
 
     const hasImportedCustomPasscode =
-      typeof cleanConfig.staffPasscodeHash === 'string' && cleanConfig.staffPasscodeHash.trim().length === 64;
+      typeof importedPasscodeHash === 'string' && importedPasscodeHash.trim().length === 64;
 
     const courseMetaDoc = {
       id: rawSlug,
@@ -631,18 +645,29 @@ router.post('/import', authenticateSuperAdmin, async (req: AuthenticatedRequest,
       name: targetName,
       logoUrl,
       status: initialStatus,
-      hasCustomStaffPasscode: hasImportedCustomPasscode,
       createdAt: pkgPayload.course.createdAt || nowIso,
       updatedAt: nowIso
     };
 
     bulkWriter.set(db.doc(targetPaths.META), courseMetaDoc);
 
-    bulkWriter.set(db.doc(targetPaths.CONFIG), {
-      ...cleanConfig,
+    const publicConfigDoc: Record<string, any> = {
       id: 'settings',
+      isSiteClosed: Boolean(publicConfigRest.isSiteClosed),
+      isMixedAssessment: Boolean(publicConfigRest.isMixedAssessment),
+      tagCatalog: Array.isArray(publicConfigRest.tagCatalog) ? publicConfigRest.tagCatalog : [],
       updatedAt: nowIso
-    });
+    };
+    bulkWriter.set(db.doc(targetPaths.CONFIG), publicConfigDoc);
+
+    const secretConfigDoc: Record<string, any> = {
+      hasCustomStaffPasscode: hasImportedCustomPasscode,
+      updatedAt: nowIso
+    };
+    if (hasImportedCustomPasscode) {
+      secretConfigDoc.staffPasscodeHash = importedPasscodeHash.trim().toLowerCase();
+    }
+    bulkWriter.set(db.doc(targetPaths.CONFIG_SECRETS), secretConfigDoc);
 
     const importedCounts: Record<string, number> = {};
     for (const colName of COURSE_COLLECTIONS) {
@@ -659,6 +684,37 @@ router.post('/import', authenticateSuperAdmin, async (req: AuthenticatedRequest,
         count++;
       }
       importedCounts[colName] = count;
+    }
+
+    if (
+      (importedCounts.grade_feedback || 0) === 0 &&
+      Array.isArray(pkgPayload.data.grades) &&
+      pkgPayload.data.grades.length > 0
+    ) {
+      let synthesizedCount = 0;
+      for (const item of pkgPayload.data.grades) {
+        if (!item || typeof item !== 'object') continue;
+        const docId = String(item._docId || item.id || '').trim();
+        const studentId = typeof item.studentId === 'string' ? item.studentId.trim() : '';
+        const examId = typeof item.examId === 'string' ? item.examId.trim() : '';
+        if (!docId || docId.includes('/') || !studentId || !examId) continue;
+
+        const feedbackDoc: Record<string, any> = {
+          id: docId,
+          studentId,
+          examId,
+          updatedAt: item.updatedAt || nowIso
+        };
+        if (typeof item.verbalComment === 'string') {
+          feedbackDoc.verbalComment = item.verbalComment;
+        }
+        if (typeof item.verbalGrade === 'string') {
+          feedbackDoc.verbalGrade = item.verbalGrade;
+        }
+        bulkWriter.set(db.doc(`courses/${rawSlug}/grade_feedback/${docId}`), feedbackDoc);
+        synthesizedCount++;
+      }
+      importedCounts.grade_feedback = synthesizedCount;
     }
 
     await bulkWriter.close();
@@ -722,38 +778,74 @@ router.patch('/:courseId', authenticateSuperAdmin, async (req: AuthenticatedRequ
     if (parsed.data.logoUrl !== undefined) updates.logoUrl = parsed.data.logoUrl || '/logo.png';
     if (parsed.data.status !== undefined) updates.status = parsed.data.status;
 
+    let nextHasCustomPasscode: boolean | undefined;
     if (parsed.data.staffPasscode !== undefined) {
+      const secretsRef = db.doc(getCoursePaths(courseId).CONFIG_SECRETS);
       const configRef = db.doc(getCoursePaths(courseId).CONFIG);
       const nextPasscode = typeof parsed.data.staffPasscode === 'string' ? parsed.data.staffPasscode.trim() : '';
       if (!nextPasscode) {
-        await configRef.set(
-          {
-            staffPasscodeHash: FieldValue.delete(),
-            updatedAt: nowIso
-          },
-          { merge: true }
-        );
-        updates.hasCustomStaffPasscode = false;
+        await Promise.all([
+          secretsRef.set(
+            {
+              staffPasscodeHash: FieldValue.delete(),
+              hasCustomStaffPasscode: false,
+              updatedAt: nowIso
+            },
+            { merge: true }
+          ),
+          configRef.set(
+            {
+              staffPasscodeHash: FieldValue.delete(),
+              updatedAt: nowIso
+            },
+            { merge: true }
+          )
+        ]);
+        updates.hasCustomStaffPasscode = FieldValue.delete();
+        nextHasCustomPasscode = false;
       } else {
-        await configRef.set(
-          {
-            staffPasscodeHash: hashPasscodeServer(nextPasscode),
-            updatedAt: nowIso
-          },
-          { merge: true }
-        );
-        updates.hasCustomStaffPasscode = true;
+        await Promise.all([
+          secretsRef.set(
+            {
+              staffPasscodeHash: hashPasscodeServer(nextPasscode),
+              hasCustomStaffPasscode: true,
+              updatedAt: nowIso
+            },
+            { merge: true }
+          ),
+          configRef.set(
+            {
+              staffPasscodeHash: FieldValue.delete(),
+              updatedAt: nowIso
+            },
+            { merge: true }
+          )
+        ]);
+        updates.hasCustomStaffPasscode = FieldValue.delete();
+        nextHasCustomPasscode = true;
       }
     }
 
     await courseRef.set(updates, { merge: true });
-    const updatedSnap = await courseRef.get();
+    const [updatedSnap, secretsSnap] = await Promise.all([
+      courseRef.get(),
+      db.doc(getCoursePaths(courseId).CONFIG_SECRETS).get()
+    ]);
     const updatedData = updatedSnap.data() || {};
+    const secretsData = secretsSnap.exists ? (secretsSnap.data() || {}) : {};
+    const hasCustomStaffPasscode =
+      nextHasCustomPasscode !== undefined
+        ? nextHasCustomPasscode
+        : Boolean(
+            secretsData.staffPasscodeHash ||
+              secretsData.hasCustomStaffPasscode ||
+              updatedData.hasCustomStaffPasscode
+          );
 
     sendSuccess(res, {
       ...toPublicCourseMeta(courseId, updatedData),
       updatedAt: updatedData.updatedAt || nowIso,
-      hasCustomStaffPasscode: Boolean(updatedData.hasCustomStaffPasscode)
+      hasCustomStaffPasscode
     });
   } catch (err: any) {
     console.error('Error updating course:', err);
@@ -778,9 +870,20 @@ router.get('/:courseId/export', authenticateSuperAdmin, async (req: Authenticate
     }
 
     const courseData = courseSnap.data() || {};
-    let configSnap = await db.doc(paths.CONFIG).get();
+    const [initialConfigSnap, secretsSnap] = await Promise.all([
+      db.doc(paths.CONFIG).get(),
+      db.doc(paths.CONFIG_SECRETS).get()
+    ]);
+    let configSnap = initialConfigSnap;
     if (!configSnap.exists) {
       configSnap = await db.doc(`courses/${courseId}/config/config`).get();
+    }
+
+    const exportedConfig: Record<string, any> = configSnap.exists
+      ? { id: configSnap.id, _docId: configSnap.id, ...configSnap.data() }
+      : { isSiteClosed: false, tagCatalog: [] };
+    if (secretsSnap.exists && typeof secretsSnap.data()?.staffPasscodeHash === 'string') {
+      exportedConfig.staffPasscodeHash = secretsSnap.data()?.staffPasscodeHash;
     }
 
     const collectionSnaps = await Promise.all(
@@ -811,13 +914,12 @@ router.get('/:courseId/export', authenticateSuperAdmin, async (req: Authenticate
         status: courseData.status || 'inactive',
         createdAt: courseData.createdAt || nowIso
       },
-      config: configSnap.exists
-        ? { id: configSnap.id, _docId: configSnap.id, ...configSnap.data() }
-        : { isSiteClosed: false, tagCatalog: [] },
+      config: exportedConfig,
       data: data as {
         users: any[];
         exams: any[];
         grades: any[];
+        grade_feedback: any[];
         attendance: any[];
         events: any[];
         notes: any[];

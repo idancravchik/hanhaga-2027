@@ -79,6 +79,8 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({ examToEdit, 
             title: title.trim(),
             date: examToEdit?.date || new Date().toISOString().split('T')[0],
             categories: categories.map((c) => ({ name: c.name.trim(), maxScore: Number(c.maxScore) })),
+            isVisible: examToEdit?.isVisible ?? true,
+            isStudentVisible: examToEdit?.isStudentVisible ?? false,
             showVerbalOnly,
         };
 

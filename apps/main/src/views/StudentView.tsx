@@ -142,12 +142,7 @@ export default function StudentView({ profile, exams, grades, attendance, events
 
             {mobileTab === 'all' && studentAnnouncements.length > 0 && (
                 <div className="mb-4 sm:mb-6">
-                    <AnnouncementBoard
-                        announcements={studentAnnouncements}
-                        defaultVisibleCount={3}
-                        showEmptyState={false}
-                        showAudienceBadge
-                    />
+                    <AnnouncementBoard announcements={studentAnnouncements} />
                 </div>
             )}
 

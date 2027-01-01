@@ -20,52 +20,106 @@ service cloud.firestore {
     //   Internal Cloud Functions only (locked from clients).
     //
     // Collection: templates/{docId=**}
-    //   Master blueprints, Super Admin only.
+    //   Master blueprints, Super Admin only. Max 50 keys on client writes.
     //
     // Collection: courses/{courseId}
-    //   Public course metadata (slug, name, logoUrl, status). Writes via Admin SDK only.
+    //   Public course metadata (no PII: id, slug, name, logoUrl, status, createdAt, updatedAt).
+    //   Direct get allowed so /c/<slug> can distinguish inactive vs not-found before login.
+    //   List restricted to Super Admins or status == 'active' (matches CourseContext gateway query).
+    //   Writes via Admin SDK only.
     //
-    // Subcollection: courses/{courseId}/config/{configDoc}
-    //   Fields (optional): isSiteClosed (bool), isMixedAssessment (bool),
-    //     updatedAt (timestamp|string), id (string <= 100),
-    //     staffPasscodeHash (string <= 256), tagCatalog (list <= 100). Max 20 keys.
+    // Document: courses/{courseId}/config/secrets
+    //   Server-only secrets (e.g., staffPasscodeHash). Locked from all clients.
+    //
+    // Document: courses/{courseId}/config/settings
+    //   Public course configuration (readable on active courses before login or by Super Admin).
+    //   Allowed fields (all optional): id (string 1..100, must match 'settings' if present),
+    //     isSiteClosed (bool), isMixedAssessment (bool), tagCatalog (list <= 100),
+    //     updatedAt (timestamp|string 1..64). No other config docs are accessible.
     //
     // Subcollection: courses/{courseId}/users/{userId}
-    //   Fields: name (string 1..120, required), phone (string 8..20, required),
-    //     role (optional, enum), id (string <= 50), fullName (string <= 120),
-    //     school (string <= 120), email (string <= 120), tags (list <= 50),
-    //     createdAt (timestamp|string), updatedAt (timestamp|string). Max 25 keys.
+    //   Required fields: name (string 1..120, non-blank),
+    //     phone (string 8..20, digits only ^[0-9]{8,20}$, must match userId on create, immutable).
+    //   Optional fields: id (string 1..50, must match userId on create, immutable),
+    //     firestoreId (string 1..50, must match userId on create if present, immutable once set),
+    //     fullName (string 0..120), school (string 0..120),
+    //     email (string 0..120), group (int | string <= 30), role (enum),
+    //     tags (list <= 50), createdAt (timestamp|string, immutable),
+    //     updatedAt (timestamp|string).
+    //   Role hierarchy: Only Super Admins may create, modify, or delete admin accounts.
+    //     Course admins manage non-admin users. Non-admin staff may only update tags/updatedAt on students.
     //
     // Subcollection: courses/{courseId}/exams/{examId}
-    //   Fields (optional): id (string <= 100), title (string <= 200),
-    //     description (string <= 2000), isVisible (bool), isStudentVisible (bool),
-    //     showVerbalOnly (bool), createdAt (timestamp|string),
-    //     updatedAt (timestamp|string). Max 30 keys.
+    //   Required fields: id (string 1..100, matches examId on create, immutable),
+    //     title (string 1..200, non-blank), categories (list <= 30).
+    //   Optional fields: description (string 0..2000), date (string 0..64),
+    //     isVisible (bool), isStudentVisible (bool), isAssistantVisible (bool),
+    //     showVerbalOnly (bool), order (number), createdAt (timestamp|string, immutable),
+    //     updatedAt (timestamp|string).
+    //   Read: Staff/Super Admin see all; students see only isStudentVisible == true.
+    //   Write: Super Admin or Course Admin only (active course).
     //
     // Subcollection: courses/{courseId}/events/{eventId}
-    //   Fields (optional): id (string <= 100), title (string <= 200),
-    //     description (string <= 2000), createdAt (timestamp|string),
-    //     updatedAt (timestamp|string). Max 30 keys.
+    //   Required fields: id (string 1..100, matches eventId on create, immutable),
+    //     title (string 1..200, non-blank).
+    //   Optional fields: type (string 0..60), date (timestamp|string 1..64),
+    //     location (string 0..300), description (string 0..2000), order (number),
+    //     createdAt (timestamp|string, immutable), updatedAt (timestamp|string).
+    //   Read: Course members (active course) or Super Admin.
+    //   Write: Super Admin or Course Admin only (active course).
     //
     // Subcollection: courses/{courseId}/grades/{gradeId}
-    //   Fields (optional): id (string <= 100), studentId (string 1..50),
-    //     examId (string 1..100), notes (string <= 2000),
-    //     verbalGrade (string <= 200), updatedAt (timestamp|string). Max 30 keys.
+    //   Required fields: id (string 1..150, matches gradeId == studentId + '_' + examId on create, immutable),
+    //     studentId (string 1..50, immutable), examId (string 1..100, immutable).
+    //   Optional fields: scores (map <= 30), comment (string 0..2000),
+    //     verbalComment (string 0..2000), verbalGrade (string 0..200),
+    //     updatedAt (timestamp|string).
+    //   Get: Super Admin/staff; or owning student for own doc prefix when linked exam has
+    //     isStudentVisible == true and showVerbalOnly != true (both missing and existing docs).
+    //   List: Super Admin or staff only.
+    //   Create: Staff/Super Admin (active course) with existing user and exam documents.
+    //   Update: Staff/Super Admin (active course); id, studentId, examId immutable.
+    //   Delete: Admin/Super Admin only (active course).
+    //
+    // Subcollection: courses/{courseId}/grade_feedback/{gradeId}
+    //   Verbal-only feedback mirror readable by students when an exam is visible (including showVerbalOnly).
+    //   Required fields: id (string 1..150, matches gradeId == studentId + '_' + examId on create, immutable),
+    //     studentId (string 1..50, immutable), examId (string 1..100, immutable).
+    //   Optional fields: verbalComment (string 0..2000), verbalGrade (string 0..200),
+    //     updatedAt (timestamp|string).
+    //   Get: Super Admin/staff; or owning student for own doc prefix when linked exam has
+    //     isStudentVisible == true (both missing and existing docs).
+    //   List: Super Admin or staff only.
+    //   Create: Staff/Super Admin (active course) with existing user and exam documents.
+    //   Update: Staff/Super Admin (active course); id, studentId, examId immutable.
+    //   Delete: Admin/Super Admin only (active course).
     //
     // Subcollection: courses/{courseId}/attendance/{studentId}
-    //   Fields: dynamic attendance entries. Max 50 keys.
+    //   Fields: dynamic [eventId] attendance entries (bool | 'missing' | 'חסר'),
+    //     lastEventId (string 1..100, existing event doc), updatedAt (timestamp == request.time).
+    //   Max 100 keys. Writes scoped to [lastEventId, 'lastEventId', 'updatedAt'].
+    //   Read: Super Admin, staff, or owning student (active course).
+    //   Create: Staff/Super Admin (active course) for existing user and event documents.
+    //   Update: Staff/Super Admin (active course) for existing event document.
+    //   Delete: Admin/Super Admin only (active course).
     //
     // Subcollection: courses/{courseId}/notes/{studentId}
-    //   Internal staff notes only. Max 30 keys.
+    //   Internal staff notes only (students cannot read).
+    //   Required fields: studentId (string 1..50, matches doc ID on create, immutable),
+    //     content (string 0..5000).
+    //   Optional fields: author (string 0..120), updatedAt (timestamp|string).
+    //   Create: Staff/Super Admin (active course) for existing user document.
+    //   Update: Staff/Super Admin (active course); studentId immutable.
+    //   Delete: Admin/Super Admin only (active course).
     //
     // Subcollection: courses/{courseId}/announcements/{announcementId}
-    //   Required fields: id (string 1..100, must match announcementId on create, immutable),
-    //     title (string 1..160), content (string 1..4000),
+    //   Required fields: id (string 1..100, matches announcementId on create, immutable),
+    //     title (string 1..160, non-blank), content (string 1..4000, non-blank),
     //     audience (string enum: 'all' | 'students' | 'staff'),
-    //     authorName (string 1..120, immutable),
+    //     authorName (string 1..120, non-blank, immutable),
     //     createdAt (server timestamp == request.time on create, immutable),
     //     updatedAt (server timestamp == request.time on create and update).
-    //   Optional field: updatedByName (string 1..120, allowed on update only).
+    //   Optional field: updatedByName (string 1..120, non-blank, update only, cannot be erased once set).
     //   Note: authorId is intentionally omitted because request.auth.uid is the user's
     //     normalized phone number and public/student-readable announcements must never
     //     expose phone PII. All writes require isCourseActive(courseId).
@@ -139,29 +193,44 @@ service cloud.firestore {
       return !(field in data) || (data[field] is list && data[field].size() <= maxSize);
     }
 
+    function canStudentReadFullGrade(courseId, examId) {
+      return examId != '' &&
+        exists(/databases/$(database)/documents/courses/$(courseId)/exams/$(examId)) &&
+        get(/databases/$(database)/documents/courses/$(courseId)/exams/$(examId)).data.get('isStudentVisible', false) == true &&
+        get(/databases/$(database)/documents/courses/$(courseId)/exams/$(examId)).data.get('showVerbalOnly', false) != true;
+    }
+
+    function canStudentReadFeedback(courseId, examId) {
+      return examId != '' &&
+        exists(/databases/$(database)/documents/courses/$(courseId)/exams/$(examId)) &&
+        get(/databases/$(database)/documents/courses/$(courseId)/exams/$(examId)).data.get('isStudentVisible', false) == true;
+    }
+
     // ===============================================================
     // Domain Validators (used in BOTH create and update)
     // ===============================================================
 
     function isValidConfig(data) {
-      return data.keys().size() <= 20 &&
+      return data.keys().hasOnly(['id', 'isSiteClosed', 'isMixedAssessment', 'tagCatalog', 'updatedAt']) &&
+        isValidOptionalString(data, 'id', 1, 100) &&
         isValidOptionalBool(data, 'isSiteClosed') &&
         isValidOptionalBool(data, 'isMixedAssessment') &&
-        isValidOptionalTimestampOrString(data, 'updatedAt') &&
-        isValidOptionalString(data, 'id', 1, 100) &&
-        isValidOptionalString(data, 'staffPasscodeHash', 0, 256) &&
-        isValidOptionalList(data, 'tagCatalog', 100);
+        isValidOptionalList(data, 'tagCatalog', 100) &&
+        isValidOptionalTimestampOrString(data, 'updatedAt');
     }
 
     function isValidUser(data) {
-      return data.keys().size() <= 25 &&
-        data.keys().hasAll(['name', 'phone']) &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+      return data.keys().hasAll(['name', 'phone']) &&
+        data.keys().hasOnly(['id', 'firestoreId', 'name', 'fullName', 'phone', 'role', 'group', 'school', 'email', 'tags', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.trim().size() >= 1 && data.name.size() <= 120 &&
         data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20 &&
+        data.phone.matches('^[0-9]{8,20}$') &&
         isValidOptionalString(data, 'id', 1, 50) &&
+        isValidOptionalString(data, 'firestoreId', 1, 50) &&
         isValidOptionalString(data, 'fullName', 0, 120) &&
         isValidOptionalString(data, 'school', 0, 120) &&
         isValidOptionalString(data, 'email', 0, 120) &&
+        (!('group' in data) || data.group is int || (data.group is string && data.group.size() <= 30)) &&
         isValidOptionalList(data, 'tags', 50) &&
         isValidOptionalTimestampOrString(data, 'createdAt') &&
         isValidOptionalTimestampOrString(data, 'updatedAt') &&
@@ -169,42 +238,83 @@ service cloud.firestore {
     }
 
     function isValidExam(data) {
-      return data.keys().size() <= 30 &&
-        isValidOptionalString(data, 'id', 1, 100) &&
-        isValidOptionalString(data, 'title', 0, 200) &&
+      return data.keys().hasAll(['id', 'title', 'categories']) &&
+        data.keys().hasOnly(['id', 'title', 'description', 'date', 'categories', 'isVisible', 'isStudentVisible', 'isAssistantVisible', 'showVerbalOnly', 'order', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 100 &&
+        data.title is string && data.title.trim().size() >= 1 && data.title.size() <= 200 &&
+        data.categories is list && data.categories.size() <= 30 &&
         isValidOptionalString(data, 'description', 0, 2000) &&
+        isValidOptionalString(data, 'date', 0, 64) &&
         isValidOptionalBool(data, 'isVisible') &&
         isValidOptionalBool(data, 'isStudentVisible') &&
+        isValidOptionalBool(data, 'isAssistantVisible') &&
         isValidOptionalBool(data, 'showVerbalOnly') &&
+        (!('order' in data) || data.order is number) &&
         isValidOptionalTimestampOrString(data, 'createdAt') &&
         isValidOptionalTimestampOrString(data, 'updatedAt');
     }
 
     function isValidEvent(data) {
-      return data.keys().size() <= 30 &&
-        isValidOptionalString(data, 'id', 1, 100) &&
-        isValidOptionalString(data, 'title', 0, 200) &&
+      return data.keys().hasAll(['id', 'title']) &&
+        data.keys().hasOnly(['id', 'title', 'type', 'date', 'location', 'description', 'order', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 100 &&
+        data.title is string && data.title.trim().size() >= 1 && data.title.size() <= 200 &&
+        isValidOptionalString(data, 'type', 0, 60) &&
+        isValidOptionalTimestampOrString(data, 'date') &&
+        isValidOptionalString(data, 'location', 0, 300) &&
         isValidOptionalString(data, 'description', 0, 2000) &&
+        (!('order' in data) || data.order is number) &&
         isValidOptionalTimestampOrString(data, 'createdAt') &&
         isValidOptionalTimestampOrString(data, 'updatedAt');
     }
 
     function isValidGrade(data) {
-      return data.keys().size() <= 30 &&
-        isValidOptionalString(data, 'id', 1, 100) &&
-        isValidOptionalString(data, 'studentId', 1, 50) &&
-        isValidOptionalString(data, 'examId', 1, 100) &&
-        isValidOptionalString(data, 'notes', 0, 2000) &&
+      return data.keys().hasAll(['id', 'studentId', 'examId']) &&
+        data.keys().hasOnly(['id', 'studentId', 'examId', 'scores', 'comment', 'verbalComment', 'verbalGrade', 'updatedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 150 &&
+        data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 50 &&
+        data.examId is string && data.examId.size() >= 1 && data.examId.size() <= 100 &&
+        (!('scores' in data) || (data.scores is map && data.scores.size() <= 30)) &&
+        isValidOptionalString(data, 'comment', 0, 2000) &&
+        isValidOptionalString(data, 'verbalComment', 0, 2000) &&
         isValidOptionalString(data, 'verbalGrade', 0, 200) &&
         isValidOptionalTimestampOrString(data, 'updatedAt');
     }
 
-    function isValidAttendance(data) {
-      return data.keys().size() <= 50;
+    function isValidGradeFeedback(data) {
+      return data.keys().hasAll(['id', 'studentId', 'examId']) &&
+        data.keys().hasOnly(['id', 'studentId', 'examId', 'verbalComment', 'verbalGrade', 'updatedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 150 &&
+        data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 50 &&
+        data.examId is string && data.examId.size() >= 1 && data.examId.size() <= 100 &&
+        isValidOptionalString(data, 'verbalComment', 0, 2000) &&
+        isValidOptionalString(data, 'verbalGrade', 0, 200) &&
+        isValidOptionalTimestampOrString(data, 'updatedAt');
+    }
+
+    function isValidAttendanceStatus(val) {
+      return val is bool || val in ['missing', 'חסר'];
+    }
+
+    function isValidAttendanceWrite(courseId, data) {
+      return data.keys().size() <= 100 &&
+        'lastEventId' in data &&
+        data.lastEventId is string &&
+        data.lastEventId.size() >= 1 &&
+        data.lastEventId.size() <= 100 &&
+        data.lastEventId in data &&
+        isValidAttendanceStatus(data[data.lastEventId]) &&
+        exists(/databases/$(database)/documents/courses/$(courseId)/events/$(data.lastEventId)) &&
+        'updatedAt' in data &&
+        data.updatedAt == request.time;
     }
 
     function isValidNote(data) {
-      return data.keys().size() <= 30 &&
+      return data.keys().hasAll(['studentId', 'content']) &&
+        data.keys().hasOnly(['studentId', 'content', 'author', 'updatedAt']) &&
+        data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 50 &&
+        data.content is string && data.content.size() <= 5000 &&
+        isValidOptionalString(data, 'author', 0, 120) &&
         isValidOptionalTimestampOrString(data, 'updatedAt');
     }
 
@@ -212,13 +322,14 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'title', 'content', 'audience', 'authorName', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['id', 'title', 'content', 'audience', 'authorName', 'createdAt', 'updatedAt', 'updatedByName']) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 100 &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
-        data.content is string && data.content.size() >= 1 && data.content.size() <= 4000 &&
+        data.title is string && data.title.trim().size() >= 1 && data.title.size() <= 160 &&
+        data.content is string && data.content.trim().size() >= 1 && data.content.size() <= 4000 &&
         data.audience in ['all', 'students', 'staff'] &&
-        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.authorName is string && data.authorName.trim().size() >= 1 && data.authorName.size() <= 120 &&
         isValidTimestampOrString(data.createdAt) &&
         isValidTimestampOrString(data.updatedAt) &&
-        isValidOptionalString(data, 'updatedByName', 1, 120);
+        (!('updatedByName' in data) ||
+          (data.updatedByName is string && data.updatedByName.trim().size() >= 1 && data.updatedByName.size() <= 120));
     }
 
     // ===============================================================
@@ -236,20 +347,32 @@ service cloud.firestore {
 
     // Approach D Master Blueprints - restricted to Super Admin
     match /templates/{docId=**} {
-      allow read, write: if isSuperAdmin();
+      allow read: if isSuperAdmin();
+      allow create, update: if isSuperAdmin() && request.resource.data.keys().size() <= 50;
+      allow delete: if isSuperAdmin();
     }
 
-    // Course Metadata Document: Public read (slug, name, logoUrl, status only); writes via Admin SDK only
+    // Course Metadata Document: No PII (id, slug, name, logoUrl, status, createdAt, updatedAt); writes via Admin SDK only
+    // Direct get allows /c/<slug> to show inactive notice vs not-found before login.
+    // List is restricted to active courses for non-super-admins (matches CourseContext gateway query).
     match /courses/{courseId} {
-      allow read: if true;
+      allow get: if true;
+      allow list: if isSuperAdmin() || resource.data.status == 'active';
       allow write: if false;
 
-      // Per-Course Config & Settings (public read required by LoginView before login)
-      match /config/{configDoc} {
+      // Server-only secrets (staffPasscodeHash) - strictly locked from clients
+      match /config/secrets {
+        allow read, write: if false;
+      }
+
+      // Per-Course Public Settings (read required by LoginView before login)
+      match /config/settings {
         allow read: if isCourseActive(courseId) || isSuperAdmin();
-        allow create, update: if (isSuperAdmin() || (isAdmin(courseId) && isCourseActive(courseId))) &&
-          isValidConfig(request.resource.data);
-        allow delete: if isSuperAdmin();
+        allow create, update: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isAdmin(courseId)) &&
+          isValidConfig(request.resource.data) &&
+          (!('id' in request.resource.data) || request.resource.data.id == 'settings');
+        allow delete: if false;
       }
 
       // Course User Profiles (strictly isolated per course; PII readable only by staff or owner)
@@ -259,84 +382,185 @@ service cloud.firestore {
           isCourseActive(courseId) &&
           (isStaff(courseId) || request.auth.uid == userId)
         );
-        allow create: if isValidUser(request.resource.data) && (
-          isSuperAdmin() || (isAdmin(courseId) && isCourseActive(courseId))
+        allow create: if isCourseActive(courseId) &&
+          isValidUser(request.resource.data) &&
+          (!('id' in request.resource.data) || request.resource.data.id == userId) &&
+          (!('firestoreId' in request.resource.data) || request.resource.data.firestoreId == userId) &&
+          request.resource.data.phone == userId &&
+          (isSuperAdmin() || (isAdmin(courseId) && request.resource.data.get('role', 'student') != 'admin'));
+        allow update: if isCourseActive(courseId) &&
+          isValidUser(request.resource.data) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'phone', 'createdAt']) &&
+          (!('firestoreId' in resource.data)
+            ? (!('firestoreId' in request.resource.data) || request.resource.data.firestoreId == userId)
+            : request.resource.data.get('firestoreId', '') == resource.data.firestoreId) &&
+          (
+            isSuperAdmin() ||
+            (isAdmin(courseId) &&
+              resource.data.get('role', '') != 'admin' &&
+              request.resource.data.get('role', 'student') != 'admin') ||
+            (isStaff(courseId) &&
+              resource.data.get('role', 'student') == 'student' &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tags', 'updatedAt']))
+          );
+        allow delete: if isCourseActive(courseId) && (
+          isSuperAdmin() ||
+          (isAdmin(courseId) && resource.data.get('role', '') != 'admin')
         );
-        allow update: if isValidUser(request.resource.data) && (
-          isSuperAdmin() || (
-            isCourseActive(courseId) && (
-              (isAdmin(courseId) && (
-                resource.data.get('role', '') != 'admin' ||
-                request.resource.data.get('role', '') == 'admin'
-              )) ||
-              (isStaff(courseId) &&
-                !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'id', 'phone']) &&
-                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tags', 'updatedAt']))
+      }
+
+      // Exams (students may only read exams with isStudentVisible == true; writes admin-only)
+      match /exams/{examId} {
+        allow get: if isSuperAdmin() || (
+          isCourseActive(courseId) && (
+            isStaff(courseId) ||
+            (hasCourseAccess(courseId) && resource.data.get('isStudentVisible', false) == true)
+          )
+        );
+        allow list: if isSuperAdmin() || (
+          isCourseActive(courseId) && (
+            isStaff(courseId) ||
+            (hasCourseAccess(courseId) && resource.data.isStudentVisible == true)
+          )
+        );
+        allow create: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isAdmin(courseId)) &&
+          isValidExam(request.resource.data) &&
+          request.resource.data.id == examId;
+        allow update: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isAdmin(courseId)) &&
+          isValidExam(request.resource.data) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'createdAt']);
+        allow delete: if isCourseActive(courseId) && (isSuperAdmin() || isAdmin(courseId));
+      }
+
+      // Events & Meetings (writes admin-only)
+      match /events/{eventId} {
+        allow read: if isSuperAdmin() || (hasCourseAccess(courseId) && isCourseActive(courseId));
+        allow create: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isAdmin(courseId)) &&
+          isValidEvent(request.resource.data) &&
+          request.resource.data.id == eventId;
+        allow update: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isAdmin(courseId)) &&
+          isValidEvent(request.resource.data) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'createdAt']);
+        allow delete: if isCourseActive(courseId) && (isSuperAdmin() || isAdmin(courseId));
+      }
+
+      // Grades (students may get only their own grade doc for visible non-verbal-only exams; list is staff-only)
+      match /grades/{gradeId} {
+        allow get: if isSuperAdmin() || (
+          isCourseActive(courseId) && (
+            isStaff(courseId) || (
+              hasCourseAccess(courseId) && (
+                (resource == null &&
+                  gradeId.size() >= request.auth.uid.size() + 2 &&
+                  gradeId[0 : request.auth.uid.size() + 1] == request.auth.uid + '_' &&
+                  canStudentReadFullGrade(courseId, gradeId[request.auth.uid.size() + 1 : gradeId.size()])) ||
+                (resource != null &&
+                  resource.data.get('studentId', '') == request.auth.uid &&
+                  canStudentReadFullGrade(courseId, resource.data.get('examId', '')))
+              )
             )
           )
         );
-        allow delete: if isSuperAdmin() || (
-          isAdmin(courseId) &&
-          isCourseActive(courseId) &&
-          resource.data.get('role', '') != 'admin'
+        allow list: if isSuperAdmin() || (isCourseActive(courseId) && isStaff(courseId));
+        allow create: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isStaff(courseId)) &&
+          isValidGrade(request.resource.data) &&
+          request.resource.data.id == gradeId &&
+          gradeId == request.resource.data.studentId + '_' + request.resource.data.examId &&
+          exists(/databases/$(database)/documents/courses/$(courseId)/users/$(request.resource.data.studentId)) &&
+          exists(/databases/$(database)/documents/courses/$(courseId)/exams/$(request.resource.data.examId));
+        allow update: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isStaff(courseId)) &&
+          isValidGrade(request.resource.data) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'studentId', 'examId']);
+        allow delete: if isCourseActive(courseId) && (isSuperAdmin() || isAdmin(courseId));
+      }
+
+      // Verbal-only Grade Feedback Mirror (students may get own doc for any student-visible exam; list is staff-only)
+      match /grade_feedback/{gradeId} {
+        allow get: if isSuperAdmin() || (
+          isCourseActive(courseId) && (
+            isStaff(courseId) || (
+              hasCourseAccess(courseId) && (
+                (resource == null &&
+                  gradeId.size() >= request.auth.uid.size() + 2 &&
+                  gradeId[0 : request.auth.uid.size() + 1] == request.auth.uid + '_' &&
+                  canStudentReadFeedback(courseId, gradeId[request.auth.uid.size() + 1 : gradeId.size()])) ||
+                (resource != null &&
+                  resource.data.get('studentId', '') == request.auth.uid &&
+                  canStudentReadFeedback(courseId, resource.data.get('examId', '')))
+              )
+            )
+          )
         );
+        allow list: if isSuperAdmin() || (isCourseActive(courseId) && isStaff(courseId));
+        allow create: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isStaff(courseId)) &&
+          isValidGradeFeedback(request.resource.data) &&
+          request.resource.data.id == gradeId &&
+          gradeId == request.resource.data.studentId + '_' + request.resource.data.examId &&
+          exists(/databases/$(database)/documents/courses/$(courseId)/users/$(request.resource.data.studentId)) &&
+          exists(/databases/$(database)/documents/courses/$(courseId)/exams/$(request.resource.data.examId));
+        allow update: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isStaff(courseId)) &&
+          isValidGradeFeedback(request.resource.data) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'studentId', 'examId']);
+        allow delete: if isCourseActive(courseId) && (isSuperAdmin() || isAdmin(courseId));
       }
 
-      // Exams
-      match /exams/{examId} {
-        allow read: if hasCourseAccess(courseId) && (isCourseActive(courseId) || isSuperAdmin());
-        allow create, update: if (isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId))) &&
-          isValidExam(request.resource.data);
-        allow delete: if isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId));
-      }
-
-      // Events & Meetings
-      match /events/{eventId} {
-        allow read: if hasCourseAccess(courseId) && (isCourseActive(courseId) || isSuperAdmin());
-        allow create, update: if (isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId))) &&
-          isValidEvent(request.resource.data);
-        allow delete: if isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId));
-      }
-
-      // Grades (readable by staff or owning student only)
-      match /grades/{gradeId} {
-        allow read: if isSuperAdmin() || (
-          hasCourseAccess(courseId) &&
-          isCourseActive(courseId) &&
-          (isStaff(courseId) || resource.data.get('studentId', '') == request.auth.uid)
-        );
-        allow create, update: if (isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId))) &&
-          isValidGrade(request.resource.data);
-        allow delete: if isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId));
-      }
-
-      // Attendance (readable by staff or owning student only)
+      // Attendance (readable by staff or owning student only; writes scoped to a single event; delete admin-only)
       match /attendance/{studentId} {
         allow read: if isSuperAdmin() || (
           hasCourseAccess(courseId) &&
           isCourseActive(courseId) &&
           (isStaff(courseId) || request.auth.uid == studentId)
         );
-        allow create, update: if (isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId))) &&
-          isValidAttendance(request.resource.data);
-        allow delete: if isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId));
+        allow create: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isStaff(courseId)) &&
+          exists(/databases/$(database)/documents/courses/$(courseId)/users/$(studentId)) &&
+          isValidAttendanceWrite(courseId, request.resource.data) &&
+          request.resource.data.keys().hasOnly([request.resource.data.lastEventId, 'lastEventId', 'updatedAt']);
+        allow update: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isStaff(courseId)) &&
+          isValidAttendanceWrite(courseId, request.resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([request.resource.data.lastEventId, 'lastEventId', 'updatedAt']);
+        allow delete: if isCourseActive(courseId) && (isSuperAdmin() || isAdmin(courseId));
       }
 
-      // Internal Staff Notes (students cannot read)
+      // Internal Staff Notes (students cannot read; delete admin-only)
       match /notes/{studentId} {
         allow read: if isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId));
-        allow create, update: if (isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId))) &&
-          isValidNote(request.resource.data);
-        allow delete: if isSuperAdmin() || (isStaff(courseId) && isCourseActive(courseId));
+        allow create: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isStaff(courseId)) &&
+          isValidNote(request.resource.data) &&
+          request.resource.data.studentId == studentId &&
+          exists(/databases/$(database)/documents/courses/$(courseId)/users/$(studentId));
+        allow update: if isCourseActive(courseId) &&
+          (isSuperAdmin() || isStaff(courseId)) &&
+          isValidNote(request.resource.data) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['studentId']);
+        allow delete: if isCourseActive(courseId) && (isSuperAdmin() || isAdmin(courseId));
       }
 
       // Per-Course Shared Bulletin Board Announcements
       // Note: audience == 'all' is intentionally readable before login on active courses (LoginView).
       match /announcements/{announcementId} {
-        allow read: if isSuperAdmin() || (
+        allow get: if isSuperAdmin() || (
           isCourseActive(courseId) && (
-            resource.data.audience == 'all' ||
             isAdmin(courseId) ||
+            resource.data.get('audience', '') == 'all' ||
+            (isStaff(courseId) && resource.data.get('audience', '') in ['all', 'staff']) ||
+            (hasCourseAccess(courseId) && request.auth.token.get('role', '') == 'student' && resource.data.get('audience', '') in ['all', 'students'])
+          )
+        );
+        allow list: if isSuperAdmin() || (
+          isCourseActive(courseId) && (
+            isAdmin(courseId) ||
+            resource.data.audience == 'all' ||
             (isStaff(courseId) && resource.data.audience in ['all', 'staff']) ||
             (hasCourseAccess(courseId) && request.auth.token.get('role', '') == 'student' && resource.data.audience in ['all', 'students'])
           )
@@ -352,6 +576,7 @@ service cloud.firestore {
           (isSuperAdmin() || isAdmin(courseId)) &&
           isValidAnnouncement(request.resource.data) &&
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'authorName', 'createdAt']) &&
+          (!('updatedByName' in resource.data) || 'updatedByName' in request.resource.data) &&
           request.resource.data.updatedAt == request.time;
         allow delete: if isCourseActive(courseId) && (isSuperAdmin() || isAdmin(courseId));
       }

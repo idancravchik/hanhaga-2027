@@ -198,11 +198,26 @@ export default function AdminView({
             const text = event.target?.result as string;
             if (!text) return;
             const { users, errors, count } = parseUsersCSV(text);
+            const existingAdminIds = new Set(
+                usersList
+                    .filter((u) => (u.role || '').toLowerCase() === 'admin')
+                    .flatMap((u) => [u.id, u.phone, u.firestoreId].filter(Boolean) as string[])
+            );
+            const skippedAdminErrors: string[] = [];
+            const allowedUsers = isSuperAdmin
+                ? users
+                : users.filter((u) => {
+                      if ((u.role || '').toLowerCase() === 'admin' || (u.id ? existingAdminIds.has(u.id) : false)) {
+                          skippedAdminErrors.push(`דולג משתמש מנהל (${u.name || u.id}): רק מנהל מערכת ראשי יכול לנהל מנהלי קורס.`);
+                          return false;
+                      }
+                      return true;
+                  });
 
-            if (users.length > 0) {
+            if (allowedUsers.length > 0) {
                 const batchSize = 500;
-                for (let i = 0; i < users.length; i += batchSize) {
-                    const chunk = users.slice(i, i + batchSize);
+                for (let i = 0; i < allowedUsers.length; i += batchSize) {
+                    const chunk = allowedUsers.slice(i, i + batchSize);
                     const batch = writeBatch(db);
                     chunk.forEach((u: any) => {
                         const userRef = courseItemDocRef(db, courseId, 'users', u.id);
@@ -210,10 +225,13 @@ export default function AdminView({
                     });
                     await batch.commit();
                 }
-                showToast(`יובאו ${count} משתמשים בהצלחה!`);
+                showToast(`יובאו ${allowedUsers.length} משתמשים בהצלחה!`);
+            } else if (count > 0 && skippedAdminErrors.length > 0) {
+                showToast('לא יובאו משתמשים (שורות מנהל דולגו)', 'error');
             }
-            if (errors.length > 0) {
-                showAlert('אזהרות ייבוא CSV', `היו ${errors.length} שורות שלא יובאו. בדוק את הקובץ.`);
+            const totalErrors = [...errors, ...skippedAdminErrors];
+            if (totalErrors.length > 0) {
+                showAlert('אזהרות ייבוא CSV', `היו ${totalErrors.length} שורות שלא יובאו. בדוק את הקובץ.`);
             }
         };
         reader.readAsText(file);
@@ -245,7 +263,14 @@ export default function AdminView({
                             onClick={async () => {
                                 if (!courseId || isReadOnlyArchive) return;
                                 const isClosed = !siteSettings?.isSiteClosed;
-                                await setDoc(courseConfigDocRef(db, courseId), { isSiteClosed: isClosed }, { merge: true });
+                                const cleanConfig = {
+                                    id: 'settings',
+                                    isSiteClosed: isClosed,
+                                    isMixedAssessment: Boolean(siteSettings?.isMixedAssessment),
+                                    tagCatalog: Array.isArray(siteSettings?.tagCatalog) ? siteSettings.tagCatalog : [],
+                                    updatedAt: new Date().toISOString(),
+                                };
+                                await setDoc(courseConfigDocRef(db, courseId), cleanConfig);
                                 showToast(isClosed ? "האתר נסגר כעת למשתמשים" : "האתר נפתח מחדש למשתמשים", isClosed ? "error" : "success");
                             }}
                             className={`h-9 px-3 rounded-full transition-colors border cursor-pointer ${siteSettings?.isSiteClosed ? 'bg-[#fce8e6] text-[#991b1b] border-[#fce8e6]' : 'bg-[#f8f9fa] text-[#3c4043] border-[#dadce0] hover:text-[#202124]'}`}
@@ -272,19 +297,7 @@ export default function AdminView({
                 <AnnouncementBoard
                     announcements={announcements}
                     compact
-                    defaultVisibleCount={2}
                     showAudienceBadge
-                    showEmptyState={false}
-                    canManage={canManageAnnouncements}
-                    onAdd={
-                        canManageAnnouncements
-                            ? () => {
-                                  setAnnouncementToEdit(null);
-                                  setIsAnnouncementModalOpen(true);
-                              }
-                            : undefined
-                    }
-                    onOpenManager={() => setAdminSubView('announcements')}
                 />
             )}
 
@@ -370,16 +383,28 @@ export default function AdminView({
                 <AdminUsersView
                     uniqueUsersList={usersList}
                     currentRole={(profile?.role || 'admin') as UserRole}
+                    isSuperAdmin={isSuperAdmin}
                     onSelectStudent={(student) => handleSelectStudentProfile(student)}
                     onEditUser={(user) => {
                         if (isReadOnlyArchive) {
                             showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
                             return;
                         }
+                        if (!isSuperAdmin && (user.role || '').toLowerCase() === 'admin') {
+                            showToast('רק מנהל מערכת ראשי יכול לערוך או למחוק מנהל קורס', 'error');
+                            return;
+                        }
                         setUserToEdit(user);
                         setIsAddUserModalOpen(true);
                     }}
-                    onDeleteUser={(userId) => deleteUser(userId)}
+                    onDeleteUser={(userId) => {
+                        const targetUser = usersList.find((u) => u.id === userId || u.phone === userId || u.firestoreId === userId);
+                        if (!isSuperAdmin && (targetUser?.role || '').toLowerCase() === 'admin') {
+                            showToast('רק מנהל מערכת ראשי יכול לערוך או למחוק מנהל קורס', 'error');
+                            return;
+                        }
+                        return deleteUser(userId);
+                    }}
                     onOpenAddModal={() => {
                         if (isReadOnlyArchive) {
                             showToast('הקורס במצב ארכיון לקריאה בלבד', 'error');
@@ -488,6 +513,7 @@ export default function AdminView({
                 {isAddUserModalOpen && (
                     <UserFormModal
                         userToEdit={userToEdit}
+                        isSuperAdmin={isSuperAdmin}
                         onClose={() => { setIsAddUserModalOpen(false); setUserToEdit(null); }}
                         showToast={showToast}
                     />

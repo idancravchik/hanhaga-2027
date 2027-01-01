@@ -13,6 +13,7 @@ export const PATHS = {
 export interface CoursePaths {
   META: string;
   CONFIG: string;
+  CONFIG_SECRETS: string;
   USERS: string;
   EVENTS: string;
   ATTENDANCE: string;
@@ -26,6 +27,7 @@ export function getCoursePaths(courseId: string): CoursePaths {
   return {
     META: `courses/${courseId}`,
     CONFIG: `courses/${courseId}/config/settings`,
+    CONFIG_SECRETS: `courses/${courseId}/config/secrets`,
     USERS: `courses/${courseId}/users`,
     EVENTS: `courses/${courseId}/events`,
     ATTENDANCE: `courses/${courseId}/attendance`,

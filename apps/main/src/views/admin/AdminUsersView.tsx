@@ -9,6 +9,7 @@ const UserManagementTable = React.lazy(() =>
 export interface AdminUsersViewProps {
     uniqueUsersList: UserProfile[];
     currentRole: UserRole;
+    isSuperAdmin?: boolean;
     onSelectStudent: (student: UserProfile) => void;
     onEditUser: (user: UserProfile) => void;
     onDeleteUser: (userId: string) => Promise<void> | void;
@@ -22,6 +23,7 @@ export interface AdminUsersViewProps {
 export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
     uniqueUsersList,
     currentRole,
+    isSuperAdmin = false,
     onSelectStudent,
     onEditUser,
     onDeleteUser,
@@ -42,6 +44,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                 <UserManagementTable
                     usersList={uniqueUsersList}
                     currentRole={currentRole}
+                    isSuperAdmin={isSuperAdmin}
                     onSelectStudent={onSelectStudent}
                     onEditUser={isReadOnlyArchive ? undefined : onEditUser}
                     onDeleteUser={isReadOnlyArchive ? undefined : onDeleteUser}

@@ -6,6 +6,7 @@ import { TAGS_CATALOG, getTagColorClasses, getUserAvatar, SCHOOL_LIST } from '@/
 interface UserManagementTableProps {
     usersList: UserProfile[];
     currentRole?: UserRole;
+    isSuperAdmin?: boolean;
     onSelectStudent: (student: UserProfile) => void;
     onEditUser?: (user: UserProfile) => void;
     onDeleteUser?: (userId: string) => void;
@@ -18,6 +19,7 @@ interface UserManagementTableProps {
 export const UserManagementTable: React.FC<UserManagementTableProps> = ({
     usersList,
     currentRole = 'admin',
+    isSuperAdmin = false,
     onSelectStudent,
     onEditUser,
     onDeleteUser,
@@ -221,7 +223,7 @@ export const UserManagementTable: React.FC<UserManagementTableProps> = ({
                                                 <Eye size={14} /> תיק חניך
                                             </button>
                                         )}
-                                        {isAdmin && onEditUser && (
+                                        {isAdmin && onEditUser && ((u.role || '').toLowerCase() !== 'admin' || isSuperAdmin) && (
                                             <button
                                                 onClick={() => onEditUser(u)}
                                                 className="p-1.5 hover:bg-[#f8f9fa] text-[#5f6368] hover:text-[#202124] rounded-full transition-colors"
@@ -230,7 +232,7 @@ export const UserManagementTable: React.FC<UserManagementTableProps> = ({
                                                 <Edit2 size={16} />
                                             </button>
                                         )}
-                                        {isAdmin && onDeleteUser && (
+                                        {isAdmin && onDeleteUser && ((u.role || '').toLowerCase() !== 'admin' || isSuperAdmin) && (
                                             <button
                                                 onClick={() => setUserPendingDelete(u)}
                                                 className="p-1.5 hover:bg-[#fce8e6] text-[#d93025] rounded-full transition-colors"

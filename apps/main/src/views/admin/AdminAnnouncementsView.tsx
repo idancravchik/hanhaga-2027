@@ -129,13 +129,10 @@ export const AdminAnnouncementsView: React.FC<AdminAnnouncementsViewProps> = ({
             {/* Board */}
             <AnnouncementBoard
                 announcements={filteredAnnouncements}
-                title={filter === 'all_items' ? 'כל המודעות' : 'מודעות מסוננות'}
                 defaultVisibleCount={100}
                 showAudienceBadge
                 showEmptyState
-                collapsible={false}
                 canManage={canManage}
-                onAdd={canManage ? onOpenAdd : undefined}
                 onEdit={canManage ? onEdit : undefined}
                 onDelete={canManage ? (item) => setPendingDelete(item) : undefined}
             />

@@ -1,8 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { ChevronLeft, Search, Calendar, UserCircle, BookOpen, AlertCircle, ChevronDown, ChevronUp, Eye, Users, CalendarCheck } from 'lucide-react';
 import { getUserAvatar, TAGS_CATALOG, getTagColorClasses } from '../config/constants';
-import { setDoc } from 'firebase/firestore';
-import { signInAnonymously } from 'firebase/auth';
+import { setDoc, writeBatch } from 'firebase/firestore';
 import { db, auth } from '../config/firebase';
 import { courseItemDocRef } from '../config/paths';
 import { useCourse } from '../context/CourseContext';
@@ -138,6 +137,7 @@ export default function InstructorView({
             cleanedScores[cat.name] = isNaN(parsed) ? 0 : Math.min(Math.max(0, parsed), maxVal);
         });
 
+        const updatedAt = new Date().toISOString();
         const payload = {
             id: `${studentId}_${selectedExam.id}`,
             studentId,
@@ -145,14 +145,25 @@ export default function InstructorView({
             scores: cleanedScores,
             comment: comment || '',
             verbalComment: comment || '',
-            updatedAt: new Date().toISOString()
+            updatedAt
+        };
+        const feedbackPayload = {
+            id: `${studentId}_${selectedExam.id}`,
+            studentId,
+            examId: selectedExam.id,
+            verbalComment: comment || '',
+            updatedAt
         };
         const key = `${studentId}_${selectedExam.id}`;
         try {
             if (!auth.currentUser) {
-                await signInAnonymously(auth);
+                showToast("נדרשת התחברות מחדש כדי לעדכן ציון", "error");
+                return;
             }
-            await setDoc(courseItemDocRef(db, courseId, 'grades', key), payload, { merge: true });
+            const batch = writeBatch(db);
+            batch.set(courseItemDocRef(db, courseId, 'grades', key), payload, { merge: true });
+            batch.set(courseItemDocRef(db, courseId, 'grade_feedback', key), feedbackPayload, { merge: true });
+            await batch.commit();
             showToast("עודכן בענן!");
             setSelectedStudent(null);
         } catch (err) {
@@ -170,7 +181,8 @@ export default function InstructorView({
         const payload = { studentId: selectedStudent.id, content: comment, updatedAt: new Date().toISOString() };
         try {
             if (!auth.currentUser) {
-                await signInAnonymously(auth);
+                showToast("נדרשת התחברות מחדש כדי לשמור הערה", "error");
+                return;
             }
             await setDoc(courseItemDocRef(db, courseId, 'notes', selectedStudent.id), payload, { merge: true });
             showToast("נשמר בתיק האישי!");
@@ -318,12 +330,7 @@ export default function InstructorView({
 
             {staffAnnouncements.length > 0 && (
                 <div className="mb-4 sm:mb-6">
-                    <AnnouncementBoard
-                        announcements={staffAnnouncements}
-                        defaultVisibleCount={3}
-                        showEmptyState={false}
-                        showAudienceBadge
-                    />
+                    <AnnouncementBoard announcements={staffAnnouncements} showStaffOnlyBadge />
                 </div>
             )}
 

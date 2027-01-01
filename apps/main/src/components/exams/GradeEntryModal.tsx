@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, Award, MessageSquare, Check, AlertCircle } from 'lucide-react';
-import { setDoc } from 'firebase/firestore';
+import { writeBatch } from 'firebase/firestore';
 import { db } from '@/config/firebase';
 import { courseItemDocRef } from '@/config/paths';
 import { useCourse } from '@/context/CourseContext';
@@ -57,6 +57,7 @@ export const GradeEntryModal: React.FC<GradeEntryModalProps> = ({
 
         const studentId = student.id || student.phone || '';
         const gradeKey = `${studentId}_${exam.id}`;
+        const updatedAt = new Date().toISOString();
 
         const payload: GradeRecord = {
             id: gradeKey,
@@ -64,11 +65,21 @@ export const GradeEntryModal: React.FC<GradeEntryModalProps> = ({
             examId: exam.id,
             scores,
             verbalComment: verbalComment.trim(),
-            updatedAt: new Date().toISOString(),
+            updatedAt,
+        };
+        const feedbackPayload = {
+            id: gradeKey,
+            studentId,
+            examId: exam.id,
+            verbalComment: verbalComment.trim(),
+            updatedAt,
         };
 
         try {
-            await setDoc(courseItemDocRef(db, courseId, 'grades', gradeKey), payload, { merge: true });
+            const batch = writeBatch(db);
+            batch.set(courseItemDocRef(db, courseId, 'grades', gradeKey), payload, { merge: true });
+            batch.set(courseItemDocRef(db, courseId, 'grade_feedback', gradeKey), feedbackPayload, { merge: true });
+            await batch.commit();
             showToast(`הציון והערכת החניך (${student.name}) נשמרו בהצלחה!`);
             setLoading(false);
             onClose();

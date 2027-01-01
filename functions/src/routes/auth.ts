@@ -101,9 +101,9 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
     }
 
     if (mode === 'staff') {
-      const configSnap = await db.doc(coursePaths.CONFIG).get();
-      const customPasscodeHash = configSnap.exists
-        ? (configSnap.data()?.staffPasscodeHash as string | undefined)
+      const secretsSnap = await db.doc(coursePaths.CONFIG_SECRETS).get();
+      const customPasscodeHash = secretsSnap.exists
+        ? (secretsSnap.data()?.staffPasscodeHash as string | undefined)
         : undefined;
       if (!isPasscodeValidServer(passcode, customPasscodeHash)) {
         sendError(res, 401, 'UNAUTHORIZED', 'פרטי ההתחברות שגויים או שאינם מורשים בכרטיסייה זו');
@@ -147,7 +147,7 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    let customToken: string | null = null;
+    let customToken: string;
     try {
       customToken = await adminAuth.createCustomToken(normPhone, {
         role: userRole,
@@ -155,7 +155,9 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
         phone: normPhone
       });
     } catch (tokenErr) {
-      console.warn('Custom token generation skipped or failed in current environment:', tokenErr);
+      console.error('Custom token generation failed:', tokenErr);
+      sendError(res, 500, 'TOKEN_GENERATION_FAILED', 'שגיאה ביצירת אסימון התחברות');
+      return;
     }
 
     const profileId = userDoc.exists ? userDoc.id : normPhone;

@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, Tag, Plus, BookOpen, Award, Calendar, AlertCircle } from 'lucide-react';
 import { setDoc } from 'firebase/firestore';
-import { signInAnonymously } from 'firebase/auth';
 import { auth, db } from '@/config/firebase';
 import { courseItemDocRef } from '@/config/paths';
 import { useCourse } from '@/context/CourseContext';
@@ -66,7 +65,9 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
         setIsSavingNote(true);
         try {
             if (!auth.currentUser) {
-                await signInAnonymously(auth);
+                showToast('נדרשת התחברות מחדש כדי לשמור הערה', 'error');
+                setIsSavingNote(false);
+                return;
             }
             const authorName = currentProfile?.name || currentProfile?.fullName || 'איש צוות';
             const payload = {

@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Check, X, Search, UserCheck } from 'lucide-react';
-import { writeBatch } from 'firebase/firestore';
-import { signInAnonymously } from 'firebase/auth';
+import { writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db, auth } from '@/config/firebase';
 import { courseItemDocRef } from '@/config/paths';
 import { useCourse } from '@/context/CourseContext';
@@ -83,9 +82,10 @@ export const AttendanceReportTable: React.FC<AttendanceReportTableProps> = ({
         }
         setLoading(true);
         try {
-            // Ensure auth is active before writing to Firestore
             if (!auth.currentUser) {
-                await signInAnonymously(auth);
+                showToast('נדרשת התחברות מחדש כדי לעדכן נוכחות', 'error');
+                setLoading(false);
+                return;
             }
 
             // Save attendance atomically in batches (Firestore limit: 500 per batch)
@@ -99,7 +99,7 @@ export const AttendanceReportTable: React.FC<AttendanceReportTableProps> = ({
                     const status = tempAtt[sId];
                     if (status !== undefined) {
                         const ref = courseItemDocRef(db, courseId, 'attendance', sId);
-                        batch.set(ref, { [event.id]: status }, { merge: true });
+                        batch.set(ref, { [event.id]: status, lastEventId: event.id, updatedAt: serverTimestamp() }, { merge: true });
                         opCount++;
                     }
                 }

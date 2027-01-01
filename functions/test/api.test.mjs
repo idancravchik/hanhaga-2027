@@ -70,8 +70,14 @@ describe('Portal Auth, Security & Service Worker Regression Tests', () => {
     assert.ok(rulesContent.includes('function isStaff(courseId)'), 'isStaff must parameterize courseId');
     assert.ok(rulesContent.includes('function isAdmin(courseId)'), 'isAdmin must parameterize courseId');
     assert.ok(rulesContent.includes('system_api_keys'), 'system_api_keys must be explicitly locked down');
+    assert.ok(rulesContent.includes('match /config/secrets'), 'config/secrets must be explicitly locked down');
+    assert.ok(rulesContent.includes('match /grade_feedback/{gradeId}'), 'grade_feedback subcollection rules must exist');
     assert.equal(rulesContent.includes('isOtpDisabled'), false, 'firestore.rules must not contain isOtpDisabled');
     assert.equal(rulesContent.includes('staffLoginMethod'), false, 'firestore.rules must not contain staffLoginMethod');
+
+    const authRouteContent = fs.readFileSync(path.join(rootDir, 'functions', 'src', 'routes', 'auth.ts'), 'utf8');
+    assert.ok(authRouteContent.includes('coursePaths.CONFIG_SECRETS'), 'auth.ts must read staffPasscodeHash from CONFIG_SECRETS');
+    assert.equal(authRouteContent.includes('coursePaths.CONFIG)'), false, 'auth.ts must not fall back to public coursePaths.CONFIG');
   });
 
   test('SEC-MED-02: firebase.json configures mandatory HTTP security and cache headers', () => {

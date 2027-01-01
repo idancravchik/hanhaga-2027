@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { onSnapshot, deleteDoc, query, where } from 'firebase/firestore';
-import { signInAnonymously } from 'firebase/auth';
+import { onSnapshot, deleteDoc, limit, query, where } from 'firebase/firestore';
 import { AlertTriangle, ArrowRight, Lock, Loader2, ShieldAlert } from 'lucide-react';
 
 import { Toast } from './components/ui/Toast';
@@ -53,7 +52,11 @@ const AppContent: React.FC = () => {
         goToGateway,
         goToControl,
     } = useCourse();
-    const { user, profile, isSuperAdmin, loading: authLoading, logout } = useAuth();
+    const { user, profile, isSuperAdmin, authCourseId, loading: authLoading, logout } = useAuth();
+    const hasVerifiedCourseToken =
+        !authLoading &&
+        Boolean(user && !user.isAnonymous) &&
+        (isSuperAdmin || Boolean(courseId && authCourseId === courseId));
 
     const effectiveProfile: UserProfile | null =
         profile || (isSuperAdmin && routeMode === 'course' ? SUPER_ADMIN_PREVIEW_PROFILE : null);
@@ -183,14 +186,14 @@ const AppContent: React.FC = () => {
         const announcementsCol = courseColRef(db, courseId, 'announcements');
         let announcementsQuery;
 
-        if (isSuperAdmin || (user && role === 'admin')) {
-            announcementsQuery = announcementsCol;
-        } else if (user && role && ['instructor', 'assistant', 'inspector'].includes(role)) {
-            announcementsQuery = query(announcementsCol, where('audience', 'in', ['all', 'staff']));
-        } else if (user && role === 'student') {
-            announcementsQuery = query(announcementsCol, where('audience', 'in', ['all', 'students']));
+        if (isSuperAdmin || (hasVerifiedCourseToken && role === 'admin')) {
+            announcementsQuery = query(announcementsCol, limit(50));
+        } else if (hasVerifiedCourseToken && role && ['instructor', 'assistant', 'inspector'].includes(role)) {
+            announcementsQuery = query(announcementsCol, where('audience', 'in', ['all', 'staff']), limit(50));
+        } else if (hasVerifiedCourseToken && role === 'student') {
+            announcementsQuery = query(announcementsCol, where('audience', 'in', ['all', 'students']), limit(50));
         } else {
-            announcementsQuery = query(announcementsCol, where('audience', '==', 'all'));
+            announcementsQuery = query(announcementsCol, where('audience', '==', 'all'), limit(50));
         }
 
         const unsubAnnouncements = onSnapshot(
@@ -219,11 +222,11 @@ const AppContent: React.FC = () => {
         );
 
         return () => unsubAnnouncements();
-    }, [canAccessCourseData, courseId, authLoading, isSuperAdmin, user, effectiveProfile]);
+    }, [canAccessCourseData, courseId, authLoading, isSuperAdmin, hasVerifiedCourseToken, effectiveProfile]);
 
     // SEC-HIGH-02: Gate authenticated Firestore subscriptions (exams, users, events) until a verified profile is active
     useEffect(() => {
-        if (!canAccessCourseData || !user || !effectiveProfile) {
+        if (!canAccessCourseData || !hasVerifiedCourseToken || !effectiveProfile) {
             setUsersList([]);
             setUsersLoaded(false);
             setExams([]);
@@ -231,8 +234,14 @@ const AppContent: React.FC = () => {
             return;
         }
 
+        const examsCol = courseColRef(db, courseId, 'exams');
+        const examsQuery =
+            effectiveProfile.role === 'student'
+                ? query(examsCol, where('isStudentVisible', '==', true))
+                : examsCol;
+
         const unsubExams = onSnapshot(
-            courseColRef(db, courseId, 'exams'),
+            examsQuery,
             (s) => setExams(s.docs.map((d) => ({ id: d.id, ...d.data() }))),
             (err) => console.warn('Exams subscription error:', err)
         );
@@ -295,11 +304,11 @@ const AppContent: React.FC = () => {
             unsubUsers();
             unsubEvents();
         };
-    }, [canAccessCourseData, courseId, user, effectiveProfile, showToast]);
+    }, [canAccessCourseData, courseId, hasVerifiedCourseToken, effectiveProfile, showToast]);
 
     // Scoped Data Fetching for Student vs Staff
     useEffect(() => {
-        if (!canAccessCourseData || !user || !effectiveProfile) {
+        if (!canAccessCourseData || !hasVerifiedCourseToken || !effectiveProfile) {
             setGrades({});
             setAttendance({});
             setNotes({});
@@ -308,15 +317,6 @@ const AppContent: React.FC = () => {
 
         if (effectiveProfile.role === 'student') {
             const studentId = effectiveProfile.id || '';
-            const unsubGrades = onSnapshot(
-                query(courseColRef(db, courseId, 'grades'), where('studentId', '==', studentId)),
-                (s) => {
-                    const m: Record<string, any> = {};
-                    s.docs.forEach((d) => (m[d.id] = { id: d.id, ...d.data() }));
-                    setGrades(m);
-                },
-                (err) => console.warn('Grades subscription error:', err)
-            );
             const unsubAtt = onSnapshot(
                 courseItemDocRef(db, courseId, 'attendance', studentId),
                 (d) => {
@@ -327,7 +327,6 @@ const AppContent: React.FC = () => {
                 (err) => console.warn('Attendance subscription error:', err)
             );
             return () => {
-                unsubGrades();
                 unsubAtt();
             };
         } else {
@@ -365,7 +364,48 @@ const AppContent: React.FC = () => {
                 unsubNotes();
             };
         }
-    }, [canAccessCourseData, courseId, user, effectiveProfile]);
+    }, [canAccessCourseData, courseId, hasVerifiedCourseToken, effectiveProfile]);
+
+    // Student grades: subscribe strictly by deterministic doc ID; route verbal-only exams to grade_feedback
+    useEffect(() => {
+        if (!canAccessCourseData || !hasVerifiedCourseToken || !effectiveProfile || effectiveProfile.role !== 'student') {
+            return;
+        }
+        const studentId = effectiveProfile.id || '';
+        if (!studentId) {
+            setGrades({});
+            return;
+        }
+        const visibleExams = exams.filter((e) => e.isStudentVisible && e.id);
+        setGrades({});
+        if (visibleExams.length === 0) {
+            return;
+        }
+
+        const unsubs = visibleExams.map((exam) => {
+            const gradeId = `${studentId}_${exam.id}`;
+            const targetCollection = exam.showVerbalOnly === true ? 'grade_feedback' : 'grades';
+            return onSnapshot(
+                courseItemDocRef(db, courseId, targetCollection, gradeId),
+                (d) => {
+                    setGrades((prev) => {
+                        const next = { ...prev };
+                        if (d.exists()) {
+                            next[d.id] = { id: d.id, ...d.data() };
+                        } else {
+                            delete next[gradeId];
+                        }
+                        return next;
+                    });
+                },
+                (err) => console.warn(`Student ${targetCollection} subscription error:`, err)
+            );
+        });
+
+        return () => {
+            unsubs.forEach((u) => u());
+        };
+    }, [canAccessCourseData, courseId, hasVerifiedCourseToken, effectiveProfile, exams]);
 
     // Check Site Closed status (strictly role-based, no hardcoded name bypass; never kicks super_admin)
     useEffect(() => {
@@ -406,7 +446,8 @@ const AppContent: React.FC = () => {
 
         try {
             if (!auth.currentUser) {
-                await signInAnonymously(auth);
+                showToast('נדרשת התחברות מחדש כדי למחוק משתמש', 'error');
+                return;
             }
             await deleteDoc(courseItemDocRef(db, courseId, 'users', userId));
             setUsersList((prev) => prev.filter((u) => u.id !== userId && u.phone !== userId));

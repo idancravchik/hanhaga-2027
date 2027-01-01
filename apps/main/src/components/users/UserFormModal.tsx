@@ -11,11 +11,12 @@ import { normalizePhone } from '@/utils/normalize';
 
 interface UserFormModalProps {
     userToEdit?: UserProfile | null;
+    isSuperAdmin?: boolean;
     onClose: () => void;
     showToast: (message: string, type?: 'success' | 'error') => void;
 }
 
-export const UserFormModal: React.FC<UserFormModalProps> = ({ userToEdit, onClose, showToast }) => {
+export const UserFormModal: React.FC<UserFormModalProps> = ({ userToEdit, isSuperAdmin = false, onClose, showToast }) => {
     const { courseId, isReadOnlyArchive } = useCourse();
     const isEdit = !!userToEdit;
 
@@ -105,8 +106,8 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({ userToEdit, onClos
 
         const payload: UserProfile = {
             id: userId,
-            phone: normPhone,
-            firestoreId: userId,
+            phone: isEdit ? userToEdit.phone || userId : normPhone,
+            firestoreId: isEdit ? userToEdit.firestoreId || userId : userId,
             name: name.trim(),
             fullName: name.trim(),
             school: finalSchool || 'לא שויך',
@@ -277,7 +278,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({ userToEdit, onClos
                             <option value="instructor">מדריך (Instructor)</option>
                             <option value="assistant">מנהלן (Assistant)</option>
                             <option value="inspector">מפקח (Inspector)</option>
-                            <option value="admin">מנהל (Admin)</option>
+                            {isSuperAdmin && <option value="admin">מנהל (Admin)</option>}
                         </select>
                     </div>
 
