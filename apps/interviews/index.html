@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#1a73e8" />
+    <title>תחנת ראיון - פורטל הנהגה</title>
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <meta name="googlebot" content="noindex, nofollow, noarchive" />
+
+    <!-- Google Fonts matching main application -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+
+    <link rel="stylesheet" href="/interviews/css/style.css" />
+  </head>
+  <body>
+    <main class="page">
+      <div class="card">
+        <!-- Header -->
+        <header class="card-header">
+          <div class="logo-wrap">
+            <img
+              src="/logo.png"
+              class="brand-logo"
+              alt="לוגו פורטל הנהגה"
+              width="64"
+              height="64"
+            />
+          </div>
+          <h1 class="page-title">תחנת ראיון</h1>
+          <p class="subtitle">בחר מתראיין ורשום את ההתרשמות מהראיון</p>
+        </header>
+
+        <!-- Interviewer Selector (persists across saves) -->
+        <section class="field-group">
+          <div class="label-row">
+            <label for="interviewerSelect" class="field-label">שם המראיין/ת</label>
+            <span class="caption-text">נשמר אוטומטית למכשיר</span>
+          </div>
+          <select id="interviewerSelect" class="select-input">
+            <option value="">בחר מראיין/ת...</option>
+          </select>
+        </section>
+
+        <!-- Candidate Selector -->
+        <section class="field-group">
+          <div class="label-row">
+            <label id="candidateLabel" for="candidateInput" class="field-label">
+              בחירת מתראיין/ת
+            </label>
+            <div class="label-meta-group">
+              <span id="progressCount" class="caption-text" aria-live="polite"></span>
+              <button
+                id="refreshListBtn"
+                type="button"
+                class="inline-action-btn"
+                title="רענן רשימה מהגיליון"
+              >
+                <svg
+                  class="icon-xs"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                  <path d="M3 3v5h5" />
+                  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                  <path d="M16 16h5v5" />
+                </svg>
+                <span>רענן</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="dropdown" id="candidateDropdown">
+            <div class="combobox-box" id="comboboxBox" data-open="false" data-disabled="false">
+              <svg
+                class="combobox-search-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+
+              <input
+                id="candidateInput"
+                type="text"
+                class="combobox-input"
+                role="combobox"
+                aria-labelledby="candidateLabel"
+                aria-autocomplete="list"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+                aria-controls="candidateListbox"
+                placeholder="חפש או בחר מתראיין מהרשימה..."
+                autocomplete="off"
+                spellcheck="false"
+              />
+
+              <span id="selectedBadge" class="status-badge" hidden>
+                <svg
+                  class="badge-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+                <span>רואיין</span>
+              </span>
+
+              <button
+                id="clearCandidateBtn"
+                type="button"
+                class="combobox-icon-btn"
+                aria-label="נקה בחירה"
+                title="נקה"
+                hidden
+              >
+                <svg
+                  class="icon-sm"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M18 6 6 18" />
+                  <path d="m6 6 12 12" />
+                </svg>
+              </button>
+
+              <button
+                id="toggleDropdownBtn"
+                type="button"
+                class="combobox-icon-btn chevron-btn"
+                aria-label="הצג או הסתר רשימת מתראיינים"
+                tabindex="-1"
+              >
+                <svg
+                  class="chevron-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+            </div>
+
+            <div id="candidateMenu" class="dropdown-menu" hidden>
+              <ul
+                id="candidateListbox"
+                class="dropdown-list"
+                role="listbox"
+                aria-labelledby="candidateLabel"
+              ></ul>
+
+              <div id="candidateEmpty" class="dropdown-empty" hidden>
+                לא נמצאו מתראיינים תואמים
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Interview Impression Editor (revealed when a candidate is selected) -->
+        <section id="impressionSection" class="impression-section" hidden>
+          <div class="label-row">
+            <label for="impressionInput" class="field-label">
+              רשום את ההתרשמות מהראיון
+            </label>
+            <span id="charCount" class="caption-text"></span>
+          </div>
+
+          <div id="existingMeta" class="meta-strip" hidden></div>
+
+          <div id="draftBanner" class="draft-banner" hidden>
+            <span>נמצאה טיוטה מקומית שלא נשמרה</span>
+            <button id="restoreFromSheetBtn" type="button" class="inline-link-btn">
+              שחזר מהגיליון
+            </button>
+          </div>
+
+          <textarea
+            id="impressionInput"
+            class="textarea-input"
+            rows="6"
+            placeholder="כתוב כאן את ההתרשמות מהראיון..."
+            aria-describedby="existingMeta"
+          ></textarea>
+        </section>
+
+        <!-- Status Line -->
+        <div
+          id="statusBox"
+          class="status-box"
+          role="status"
+          aria-live="polite"
+          hidden
+        ></div>
+
+        <!-- Bottom Action Controls -->
+        <footer id="actionsRow" class="actions-row" hidden>
+          <div class="actions-row-inline">
+            <button id="saveBtn" type="button" class="btn btn-filled" disabled>
+              <svg
+                id="saveBtnIcon"
+                class="btn-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+              <svg
+                id="saveBtnSpinner"
+                class="btn-icon spinner"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                hidden
+              >
+                <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+              </svg>
+              <span id="saveBtnLabel">שמירה</span>
+            </button>
+
+            <button id="discardBtn" type="button" class="btn btn-ghost" hidden>
+              <svg
+                class="btn-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+              <span>ביטול שינויים</span>
+            </button>
+          </div>
+        </footer>
+
+        <!-- Footer Caption -->
+        <div class="card-footer">
+          <span class="caption-text">פורטל הנהגה • תחנת ראיון</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- Unsaved Changes Confirmation Modal (DESIGN.md Modal Dialog spec) -->
+    <div
+      id="unsavedModal"
+      class="modal-scrim"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="unsavedModalTitle"
+      hidden
+    >
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="unsavedModalTitle" class="modal-title">שינויים שלא נשמרו</h2>
+          <button
+            id="unsavedModalClose"
+            type="button"
+            class="combobox-icon-btn"
+            aria-label="סגור חלון"
+          >
+            <svg
+              class="icon-sm"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <p id="unsavedModalMessage" class="modal-message"></p>
+        </div>
+        <div class="modal-footer">
+          <button id="unsavedLeaveBtn" type="button" class="btn btn-ghost">
+            עבור בלי לשמור
+          </button>
+          <button id="unsavedStayBtn" type="button" class="btn btn-filled">
+            הישאר כאן
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script src="/interviews/js/interviewers.js"></script>
+    <script src="/interviews/js/main.js"></script>
+  </body>
+</html>

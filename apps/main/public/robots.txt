@@ -6,6 +6,8 @@ Allow: /$
 Disallow: /forms/
 Disallow: /manage/
 Disallow: /mashabim/
+Disallow: /photos/
+Disallow: /interviews/
 Disallow: /api/
 Disallow: /*?*
 
@@ -14,6 +16,8 @@ Allow: /$
 Disallow: /forms/
 Disallow: /manage/
 Disallow: /mashabim/
+Disallow: /photos/
+Disallow: /interviews/
 Disallow: /api/
 Disallow: /*?*
 
@@ -22,6 +26,8 @@ Allow: /$
 Disallow: /forms/
 Disallow: /manage/
 Disallow: /mashabim/
+Disallow: /photos/
+Disallow: /interviews/
 Disallow: /api/
 Disallow: /*?*
 

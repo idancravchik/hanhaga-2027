@@ -1,71 +1,51 @@
 /**
  * Hanhaga 2027 — /photos Backend (Google Apps Script)
  *
- * SAFETY GUARANTEE:
- * - Google Sheets access is 100% READ-ONLY in execution:
- *   only reads Column D ("שם מלא") from tab "מידע טופס".
- * - This script NEVER writes to, edits, or deletes anything in the Google Sheet.
- * - Photo uploads write ONLY to the dedicated Google Drive folder (1E2CRaFYs9-pESk4aPuqtWPijn-zexdFR).
+ * - Google Drive only (no Google Sheets dependency).
+ * - Target Drive folder ID: 1E2CRaFYs9-pESk4aPuqtWPijn-zexdFR
+ * - doGet(): Lists already-photographed candidates in the Drive folder.
+ * - doPost(e): Saves "<First Last>.jpg" to the Drive folder, overriding any previous file with the same name.
  */
 
-const SPREADSHEET_ID = "1WeyySIVWUOQTnp8feH8htQkbYJBNmRIuaowyKIXiUnE";
-const SHEET_NAME = "מידע טופס";
-const NAME_COLUMN_INDEX = 4; // Column D ("שם מלא")
 const DRIVE_FOLDER_ID = "1E2CRaFYs9-pESk4aPuqtWPijn-zexdFR"; // Folder: "תמונות מתמיינים"
 
 /**
  * פונקציית אימות מהיר:
- * לחצו על "▷ הפעלה" (Run) על פונקציה זו בעורך כדי לאשר לגוגל גישת קריאה לגיליון פעם אחת.
+ * הריצו פונקציה זו פעם אחת בעורך Apps Script כדי לאשר גישה לתיקיית הדרייב.
  */
-function authorizeSheets() {
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const sheet = ss.getSheetByName(SHEET_NAME);
-  Logger.log("החיבור הצליח! שם הגיליון: " + sheet.getName());
+function authorizeDrive() {
+  const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+  Logger.log("החיבור לדרייב הצליח! שם התיקייה: " + folder.getName());
   return "OK";
 }
 
 /**
- * GET: Returns candidate names from Column D of "מידע טופס" (Read-Only)
+ * GET: Returns list of candidate names that already have a .jpg/.jpeg photo in DRIVE_FOLDER_ID
  */
 function doGet() {
   try {
-    let ss = null;
-    try {
-      ss = SpreadsheetApp.getActiveSpreadsheet();
-    } catch (e) {}
-    if (!ss) {
-      ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-    }
-
-    const sheet = ss.getSheetByName(SHEET_NAME);
-    if (!sheet) {
-      return jsonResponse({
-        success: false,
-        error: 'לא נמצא גיליון בשם "' + SHEET_NAME + '"'
-      });
-    }
-
-    const lastRow = sheet.getLastRow();
-    if (lastRow < 2) {
-      return jsonResponse({ success: true, names: [] });
-    }
-
-    // Read-only fetch of Column D from row 2 to lastRow
-    const rawValues = sheet.getRange(2, NAME_COLUMN_INDEX, lastRow - 1, 1).getValues();
+    const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    const files = folder.getFiles();
     const seen = {};
-    const names = [];
+    const photographed = [];
 
-    for (let i = 0; i < rawValues.length; i++) {
-      const name = String(rawValues[i][0] || "").trim();
-      if (name && !seen[name]) {
-        seen[name] = true;
-        names.push(name);
+    while (files.hasNext()) {
+      const file = files.next();
+      if (file.isTrashed()) continue;
+
+      const fileName = String(file.getName() || "").trim();
+      if (!/\.(jpe?g)$/i.test(fileName)) continue;
+
+      const candidateName = fileName.replace(/\.(jpe?g)$/i, "").trim();
+      if (candidateName && !seen[candidateName]) {
+        seen[candidateName] = true;
+        photographed.push(candidateName);
       }
     }
 
     return jsonResponse({
       success: true,
-      names: names
+      photographed: photographed
     });
   } catch (err) {
     return jsonResponse({
@@ -76,8 +56,8 @@ function doGet() {
 }
 
 /**
- * POST: Saves the captured photo to Google Drive folder 1E2CRaFYs9-pESk4aPuqtWPijn-zexdFR
- * File name is strictly "<Candidate Name>.jpg". Does NOT touch Google Sheets at all.
+ * POST: Saves the captured photo to Google Drive folder DRIVE_FOLDER_ID.
+ * File name is strictly "<Candidate Name>.jpg". Any existing file with the same name is moved to trash (override).
  */
 function doPost(e) {
   try {
@@ -104,10 +84,12 @@ function doPost(e) {
     const bytes = Utilities.base64Decode(cleanBase64);
     const blob = Utilities.newBlob(bytes, "image/jpeg", fileName);
 
-    // If a photo with the exact same name already exists in this folder, move the old one to trash
+    // Override: move any existing photo(s) with the exact same name in this folder to trash
+    let overwritten = false;
     const existingFiles = folder.getFilesByName(fileName);
     while (existingFiles.hasNext()) {
       existingFiles.next().setTrashed(true);
+      overwritten = true;
     }
 
     const file = folder.createFile(blob);
@@ -115,7 +97,8 @@ function doPost(e) {
     return jsonResponse({
       success: true,
       fileName: file.getName(),
-      fileId: file.getId()
+      fileId: file.getId(),
+      overwritten: overwritten
     });
   } catch (err) {
     return jsonResponse({

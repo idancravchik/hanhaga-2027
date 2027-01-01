@@ -6,42 +6,159 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
-    <title>צילום מתמיינים</title>
+    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#1a73e8" />
+    <title>צילום מתמיינים - פורטל הנהגה</title>
     <meta name="robots" content="noindex, nofollow, noarchive" />
     <meta name="googlebot" content="noindex, nofollow, noarchive" />
-    <link rel="stylesheet" href="css/style.css" />
+
+    <!-- Google Fonts matching main application -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+
+    <link rel="stylesheet" href="/photos/css/style.css" />
   </head>
   <body>
     <main class="page">
       <div class="card">
         <!-- Header -->
         <header class="card-header">
-          <div>
-            <h1>צילום מתמיינים</h1>
-            <p class="subtitle">בחרו שם מהרשימה, צלמו תמונה ושמרו לתיקיית הדרייב</p>
+          <div class="logo-wrap">
+            <img
+              src="/logo.png"
+              class="brand-logo"
+              alt="לוגו פורטל הנהגה"
+              width="64"
+              height="64"
+            />
           </div>
+          <h1 class="page-title">צילום מתמיינים</h1>
+          <p class="subtitle">בחר מתמיין וצלם אותו</p>
         </header>
 
-        <!-- Step 1: Name Dropdown from Google Sheets -->
+        <!-- Candidate Selector -->
         <section class="field-group">
           <div class="label-row">
-            <label for="nameSelect" class="field-label">שם המתמיין/ת (עמודה D - מידע טופס):</label>
-            <button
-              id="refreshNamesBtn"
-              type="button"
-              class="link-btn"
-              title="רענון רשימת השמות מהגיליון"
-            >
-              ↻ רענן רשימה
-            </button>
+            <label id="candidateLabel" for="candidateInput" class="field-label">
+              בחירת מתמיין/ת
+            </label>
+            <span id="progressCount" class="caption-text" aria-live="polite"></span>
           </div>
-          <select id="nameSelect" class="select-input">
-            <option value="">טוען שמות מהגיליון...</option>
-          </select>
+
+          <div class="dropdown" id="candidateDropdown">
+            <div class="combobox-box" id="comboboxBox" data-open="false" data-disabled="false">
+              <svg
+                class="combobox-search-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+
+              <input
+                id="candidateInput"
+                type="text"
+                class="combobox-input"
+                role="combobox"
+                aria-labelledby="candidateLabel"
+                aria-autocomplete="list"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+                aria-controls="candidateListbox"
+                placeholder="חפש או בחר מתמיין מהרשימה..."
+                autocomplete="off"
+                spellcheck="false"
+              />
+
+              <span id="selectedBadge" class="status-badge" hidden>
+                <svg
+                  class="badge-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+                <span>צולם</span>
+              </span>
+
+              <button
+                id="clearCandidateBtn"
+                type="button"
+                class="combobox-icon-btn"
+                aria-label="נקה בחירה"
+                title="נקה"
+                hidden
+              >
+                <svg
+                  class="icon-sm"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M18 6 6 18" />
+                  <path d="m6 6 12 12" />
+                </svg>
+              </button>
+
+              <button
+                id="toggleDropdownBtn"
+                type="button"
+                class="combobox-icon-btn chevron-btn"
+                aria-label="הצג או הסתר רשימת מתמיינים"
+                tabindex="-1"
+              >
+                <svg
+                  class="chevron-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+            </div>
+
+            <div id="candidateMenu" class="dropdown-menu" hidden>
+              <ul
+                id="candidateListbox"
+                class="dropdown-list"
+                role="listbox"
+                aria-labelledby="candidateLabel"
+              ></ul>
+
+              <div id="candidateEmpty" class="dropdown-empty" hidden>
+                לא נמצאו מתמיינים תואמים
+              </div>
+            </div>
+          </div>
         </section>
 
-        <!-- Step 2: Camera Viewport -->
-        <section class="camera-section">
+        <!-- Camera Frame -->
+        <section class="camera-section" aria-label="מסגרת צילום">
           <div class="camera-box">
             <video
               id="cameraVideo"
@@ -56,20 +173,56 @@
               hidden
             ></canvas>
 
+            <div id="cameraPlaceholder" class="camera-placeholder" hidden>
+              <svg
+                class="placeholder-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                <line x1="2" x2="22" y1="2" y2="22" />
+              </svg>
+              <p id="cameraPlaceholderText" class="placeholder-text">
+                המצלמה אינה זמינה בדפדפן זה. ניתן לבחור או לצלם תמונה מהמכשיר.
+              </p>
+            </div>
+
             <button
               id="switchCameraBtn"
               type="button"
-              class="camera-Action-pill"
-              title="החלף מצלמה קדמית/אחורית"
+              class="camera-pill"
+              title="החלף מצלמה"
             >
-              🔄 החלף מצלמה
+              <svg
+                class="pill-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5" />
+                <path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5" />
+                <circle cx="12" cy="12" r="3" />
+                <path d="m18 22-3-3 3-3" />
+                <path d="m6 2 3 3-3 3" />
+              </svg>
+              <span>החלף מצלמה</span>
             </button>
           </div>
 
-          <!-- Fallback file input for mobile/desktop if live stream is blocked -->
+          <div id="previewMeta" class="preview-meta" hidden></div>
+
           <div class="fallback-row">
-            <label for="fileInputFallback" class="link-btn">
-              📷 מצלמה לא נפתחת? לחצו כאן לצילום/בחירת תמונה מהמכשיר
+            <label for="fileInputFallback" class="inline-link">
+              מצלמה לא נפתחת? בחר או צלם מהמכשיר
             </label>
             <input
               id="fileInputFallback"
@@ -82,20 +235,97 @@
         </section>
 
         <!-- Status Line -->
-        <div id="statusBox" class="status-box" role="status" aria-live="polite" hidden></div>
+        <div
+          id="statusBox"
+          class="status-box"
+          role="status"
+          aria-live="polite"
+          hidden
+        ></div>
 
-        <!-- Step 3: Capture & Save Buttons -->
+        <!-- Bottom Action Controls -->
         <footer class="actions-row">
-          <button id="captureBtn" type="button" class="btn btn-secondary">
-            📸 צילום תמונה
+          <button
+            id="captureBtn"
+            type="button"
+            class="btn btn-filled btn-full"
+            disabled
+          >
+            <svg
+              class="btn-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+              <circle cx="12" cy="13" r="3" />
+            </svg>
+            <span>צלם</span>
           </button>
-          <button id="saveBtn" type="button" class="btn btn-primary" disabled>
-            💾 שמירה לדרייב
-          </button>
+
+          <div id="reviewActions" class="review-actions" hidden>
+            <button id="saveBtn" type="button" class="btn btn-filled">
+              <svg
+                id="saveBtnIcon"
+                class="btn-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+              <svg
+                id="saveBtnSpinner"
+                class="btn-icon spinner"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                hidden
+              >
+                <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+              </svg>
+              <span id="saveBtnLabel">שמירה</span>
+            </button>
+
+            <button id="retakeBtn" type="button" class="btn btn-ghost">
+              <svg
+                class="btn-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+              <span>צילום חוזר</span>
+            </button>
+          </div>
         </footer>
+
+        <!-- Footer Caption -->
+        <div class="card-footer">
+          <span class="caption-text">פורטל הנהגה • צילום מתמיינים</span>
+        </div>
       </div>
     </main>
 
-    <script src="js/main.js"></script>
+    <script src="/photos/js/candidates.js"></script>
+    <script src="/photos/js/main.js"></script>
   </body>
 </html>

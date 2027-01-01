@@ -11,16 +11,17 @@ const rootDir = path.resolve(__dirname, '..');
  * Cross-platform directory recursive copy function.
  * Avoids Node 24 fs.cpSync issues with non-ASCII paths on Windows.
  */
-function copyDirRecursive(src, dest) {
+function copyDirRecursive(src, dest, excludeNames = new Set()) {
   if (!fs.existsSync(dest)) {
     fs.mkdirSync(dest, { recursive: true });
   }
   const entries = fs.readdirSync(src, { withFileTypes: true });
   for (const entry of entries) {
+    if (excludeNames.has(entry.name)) continue;
     const srcPath = path.join(src, entry.name);
     const destPath = path.join(dest, entry.name);
     if (entry.isDirectory()) {
-      copyDirRecursive(srcPath, destPath);
+      copyDirRecursive(srcPath, destPath, excludeNames);
     } else {
       fs.copyFileSync(srcPath, destPath);
     }
@@ -89,7 +90,7 @@ for (const entry of appEntries) {
       const dest = path.join(publicDir, entry.name);
       emptyDirRecursive(dest);
       console.log(`  -> Copying ${entry.name} to public/${entry.name}`);
-      copyDirRecursive(appPath, dest);
+      copyDirRecursive(appPath, dest, new Set(['apps-script']));
     }
   }
 }
